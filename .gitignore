@@ -32,8 +32,13 @@ ENV/
 
 # Pytest / Cache
 .pytest_cache/
+.mypy_cache/
 .coverage
 htmlcov/
+
+# Databases
+*.db
+*.sqlite
 
 # Environment variables
 .env
