@@ -37,6 +37,7 @@ COPY --from=builder /install /usr/local
 COPY . /app
 
 RUN pip uninstall -y setuptools wheel || true \
+    && rm -f /usr/local/lib/python3.12/site-packages/pip/_vendor/bom.cdx.json \
     && chown -R appuser:appgroup /app
 USER appuser
 
