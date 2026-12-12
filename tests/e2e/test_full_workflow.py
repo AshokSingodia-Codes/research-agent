@@ -9,7 +9,7 @@ from tests.conftest import wait_for_status
 
 @pytest.mark.asyncio
 @pytest.mark.e2e
-async def test_e2e_full_research_workflow():
+async def test_e2e_full_research_workflow(monkeypatch):
     """
     End-to-End full workflow test:
     1. POST /research to enqueue research topic
@@ -58,7 +58,8 @@ async def test_e2e_full_research_workflow():
         assert trace["total_steps"] > 0
         assert len(trace["steps"]) == trace["total_steps"]
 
-        # 5. Verify Prometheus / JSON metrics endpoint
-        metrics_resp = await client.get("/metrics", headers=headers)
+        # 5. Verify Prometheus / JSON metrics endpoint (requires METRICS_TOKEN or ADMIN_API_KEY)
+        monkeypatch.setattr(settings, "metrics_token", "e2e-metrics-token")
+        metrics_resp = await client.get("/metrics", headers={"Authorization": "Bearer e2e-metrics-token"})
         assert metrics_resp.status_code == 200
         assert "total_requests" in metrics_resp.text or "http_requests" in metrics_resp.text

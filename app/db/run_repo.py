@@ -1,8 +1,9 @@
 import json
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.engine import CursorResult
 
 from app.config import settings
 from app.db.models import ReportRecord, Run, TraceStepRecord, User
@@ -19,24 +20,12 @@ ACTIVE_STATUSES = (
     "in_progress",
     "running",
 )
-ACTIVE_STATUSES = ("queued", "planning", "researching", "reviewing", "writing", "awaiting_approval", "in_progress", "running")
 
 
 async def count_active_runs(owner_id: str) -> int:
     """Counts active (non-terminal) runs owned by the given user."""
     async with get_db_session() as s:
         stmt = select(func.count()).select_from(Run).where(Run.owner_id == owner_id, Run.status.in_(ACTIVE_STATUSES))
-        return int((await s.execute(stmt)).scalar() or 0)
-
-
-async def count_active_runs(owner_id: str) -> int:
-    """Counts active (non-terminal) runs owned by the given user."""
-    async with get_db_session() as s:
-        stmt = (
-            select(func.count())
-            .select_from(Run)
-            .where(Run.owner_id == owner_id, Run.status.in_(ACTIVE_STATUSES))
-        )
         return int((await s.execute(stmt)).scalar() or 0)
 
 
@@ -203,5 +192,5 @@ async def purge_expired_runs(retention_days: int | None = None) -> int:
     days = retention_days if retention_days is not None else settings.run_retention_days
     cutoff = datetime.now(UTC) - timedelta(days=days)
     async with get_db_session() as s:
-        res = await s.execute(delete(Run).where(Run.created_at < cutoff))
+        res = cast(CursorResult[Any], await s.execute(delete(Run).where(Run.created_at < cutoff)))
         return int(res.rowcount or 0)
