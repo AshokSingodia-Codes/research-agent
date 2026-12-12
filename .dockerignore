@@ -16,4 +16,5 @@ venv/
 coverage_html/
 scratch/
 tests/
+ui/
 .vscode/

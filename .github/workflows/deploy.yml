@@ -68,3 +68,10 @@ jobs:
 
           asyncio.run(smoke())
           EOF
+
+      - name: Post-Deploy Live Smoke Test
+        if: ${{ secrets.SMOKE_BASE_URL != '' && secrets.SMOKE_API_KEY != '' }}
+        env:
+          BASE_URL: ${{ secrets.SMOKE_BASE_URL }}
+          API_KEY: ${{ secrets.SMOKE_API_KEY }}
+        run: python scripts/smoke_test.py

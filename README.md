@@ -92,6 +92,14 @@ python -m app.admin revoke-key --key-id key_123456abcdef
 
 - The browser dashboard (`static/js/app.js`) stores the API key **in memory only** (never in `localStorage` or cookies) to prevent XSS exfiltration across sessions. Users must re-enter their API key on page reload.
 
+## Smoke Test
+
+Verify a live deployment against `/health`, `/ready`, `/metrics` auth, and a full `/v1/research` run:
+
+```bash
+BASE_URL=https://your-api.onrender.com API_KEY=ra_... python scripts/smoke_test.py
+```
+
 ## Environment Variables
 
 See [`.env.example`](.env.example) for the complete list, including `ENV`, `DATABASE_URL`, `REDIS_URL`, `API_KEY_PEPPER`, `ADMIN_API_KEY`, `METRICS_TOKEN`, `STREAM_TOKEN_SECRET`, `CHECKPOINT_HMAC_KEY`, `CORS_ORIGINS`, `DAILY_RUN_LIMIT`, `DAILY_USD_CAP`, `RUN_RETENTION_DAYS`, and `SENTRY_DSN`.

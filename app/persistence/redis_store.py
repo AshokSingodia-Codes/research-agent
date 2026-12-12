@@ -245,9 +245,17 @@ class RedisStore:
     def set_finished_ttl(self, run_id: str, ttl_seconds: int | None = None) -> None:
         client = self.get_client()
         ttl = ttl_seconds or settings.redis_ttl_seconds
-        client.expire(f"research:state:{run_id}", ttl)
-        client.expire(f"research:trace:{run_id}", ttl)
-        client.expire(f"research:report:{run_id}", ttl)
+        for k in (
+            f"research:state:{run_id}",
+            f"research:trace:{run_id}",
+            f"research:trace_ids:{run_id}",
+            f"research:report:{run_id}",
+            f"research:events:{run_id}",
+            f"research:events_seq:{run_id}",
+        ):
+            client.expire(k, ttl)
+        for cp_key in client.scan_iter(match=f"checkpoint:*:{run_id}:*"):
+            client.expire(cp_key, ttl)
         client.srem("research:running_runs", run_id)
 
     # --- Tracing Storage ---
@@ -291,17 +299,21 @@ class RedisStore:
     # --- Run Deletion / Cleanup ---
 
     def delete_run(self, run_id: str) -> bool:
-        """Deletes all persistent keys and indexes associated with a run."""
+        """Deletes all persistent keys, checkpoints, events, and indexes associated with a run."""
         client = self.get_client()
         keys = [
             f"research:state:{run_id}",
             f"research:trace:{run_id}",
             f"research:trace_ids:{run_id}",
             f"research:report:{run_id}",
+            f"research:events:{run_id}",
+            f"research:events_seq:{run_id}",
             f"research:lock:{run_id}",
             f"research:cancel:{run_id}",
         ]
         try:
+            cp_keys = list(client.scan_iter(match=f"checkpoint:*:{run_id}:*"))
+            keys.extend(cp_keys)
             client.delete(*keys)
             client.srem("research:running_runs", run_id)
             return True

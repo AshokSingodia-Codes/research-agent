@@ -46,8 +46,7 @@ alembic downgrade -1
 
 ## 5. Retention Cleanup
 Runs older than `RUN_RETENTION_DAYS` (default `30`) can be purged from SQL via:
-```python
-import asyncio
-from app.db.run_repo import purge_expired_runs
-asyncio.run(purge_expired_runs())
+```bash
+python -m app.admin purge-expired
+python -m app.admin purge-expired --days 30
 ```

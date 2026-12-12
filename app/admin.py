@@ -4,6 +4,7 @@ import secrets
 import sys
 
 from app.db.auth_repo import create_user, issue_key_for_email, revoke_api_key
+from app.db.run_repo import purge_expired_runs
 
 
 def _generate_raw_api_key() -> str:
@@ -40,6 +41,11 @@ async def _run_command(args: argparse.Namespace) -> int:
         print(f"Revoked API key: {args.key_id}")
         return 0
 
+    if args.command == "purge-expired":
+        deleted = await purge_expired_runs(retention_days=args.days)
+        print(f"Purged {deleted} expired runs.")
+        return 0
+
     return 1
 
 
@@ -58,6 +64,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_revoke = subparsers.add_parser("revoke-key", help="Revoke an API key by ID")
     p_revoke.add_argument("--key-id", required=True, help="API key ID (key_...)")
+
+    p_purge = subparsers.add_parser("purge-expired", help="Purge runs older than retention window")
+    p_purge.add_argument("--days", type=int, default=None, help="Retention days (defaults to RUN_RETENTION_DAYS)")
 
     return parser
 
