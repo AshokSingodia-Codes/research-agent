@@ -82,8 +82,16 @@ def run_smoke_test(base_url: str, api_key: str, timeout_seconds: float = 300.0) 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run deployment smoke test against research-agent API.")
-    parser.add_argument("--base-url", default=os.environ.get("BASE_URL", ""), help="API base URL")
-    parser.add_argument("--api-key", default=os.environ.get("API_KEY", ""), help="User API key")
+    parser.add_argument(
+        "--base-url",
+        default=os.environ.get("SMOKE_BASE_URL") or os.environ.get("BASE_URL", ""),
+        help="API base URL",
+    )
+    parser.add_argument(
+        "--api-key",
+        default=os.environ.get("SMOKE_API_KEY") or os.environ.get("API_KEY", ""),
+        help="User API key",
+    )
     parser.add_argument("--timeout", type=float, default=300.0, help="Polling timeout in seconds")
     args = parser.parse_args()
 

@@ -86,6 +86,7 @@ class Settings(BaseSettings):
     concurrency_limit: int = 3
     max_parallel_researchers: int = 3
     max_concurrent_runs: int = 5
+    max_active_runs_per_user: int = 3
     worker_visibility_timeout: float = 300.0
     run_worker_inprocess: bool = True
     request_timeout_seconds: float = 30.0

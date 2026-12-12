@@ -296,3 +296,17 @@ def record_user_usd_usage(user_id: str | None, usd_cost: float) -> None:
         client.expire(usd_key, QUOTA_TTL_SECONDS)
     except Exception:
         pass
+
+
+async def check_user_concurrency_limit(user_id: str) -> None:
+    """Enforces per-user max active concurrent runs (default 3, returns 429)."""
+    if is_admin_user(user_id):
+        return
+    from app.db.run_repo import count_active_runs
+
+    active = await count_active_runs(user_id)
+    if active >= settings.max_active_runs_per_user:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Concurrent active run limit exceeded (max {settings.max_active_runs_per_user} active runs per user).",
+        )

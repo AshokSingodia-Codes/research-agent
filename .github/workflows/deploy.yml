@@ -12,6 +12,9 @@ jobs:
     name: Build, Promote & Smoke Test
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
+    env:
+      SMOKE_BASE_URL: ${{ secrets.SMOKE_BASE_URL }}
+      SMOKE_API_KEY: ${{ secrets.SMOKE_API_KEY }}
     services:
       redis:
         image: redis:7.2-alpine
@@ -70,8 +73,5 @@ jobs:
           EOF
 
       - name: Post-Deploy Live Smoke Test
-        if: ${{ secrets.SMOKE_BASE_URL != '' && secrets.SMOKE_API_KEY != '' }}
-        env:
-          BASE_URL: ${{ secrets.SMOKE_BASE_URL }}
-          API_KEY: ${{ secrets.SMOKE_API_KEY }}
+        if: ${{ env.SMOKE_BASE_URL != '' && env.SMOKE_API_KEY != '' }}
         run: python scripts/smoke_test.py

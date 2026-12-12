@@ -1,0 +1,32 @@
+name: Lock Dependencies
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  lock:
+    name: Compile Hash-Locked Requirements (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Compile runtime.lock and dev.lock
+        run: |
+          uv pip compile requirements/runtime.txt --python-platform x86_64-unknown-linux-gnu --python-version 3.12 --generate-hashes -o requirements/runtime.lock
+          uv pip compile requirements/dev.txt --python-platform x86_64-unknown-linux-gnu --python-version 3.12 --generate-hashes -o requirements/dev.lock
+
+      - name: Commit Updated Lock Files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add requirements/runtime.lock requirements/dev.lock
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: refresh hash-locked requirements"
+            git push
+          fi

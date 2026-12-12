@@ -9,6 +9,35 @@ from app.db.models import ReportRecord, Run, TraceStepRecord, User
 from app.db.session import get_db_session
 
 TERMINAL_STATUSES = {"completed", "failed", "cancelled", "needs_review"}
+ACTIVE_STATUSES = (
+    "queued",
+    "planning",
+    "researching",
+    "reviewing",
+    "writing",
+    "awaiting_approval",
+    "in_progress",
+    "running",
+)
+ACTIVE_STATUSES = ("queued", "planning", "researching", "reviewing", "writing", "awaiting_approval", "in_progress", "running")
+
+
+async def count_active_runs(owner_id: str) -> int:
+    """Counts active (non-terminal) runs owned by the given user."""
+    async with get_db_session() as s:
+        stmt = select(func.count()).select_from(Run).where(Run.owner_id == owner_id, Run.status.in_(ACTIVE_STATUSES))
+        return int((await s.execute(stmt)).scalar() or 0)
+
+
+async def count_active_runs(owner_id: str) -> int:
+    """Counts active (non-terminal) runs owned by the given user."""
+    async with get_db_session() as s:
+        stmt = (
+            select(func.count())
+            .select_from(Run)
+            .where(Run.owner_id == owner_id, Run.status.in_(ACTIVE_STATUSES))
+        )
+        return int((await s.execute(stmt)).scalar() or 0)
 
 
 def _status_str(status: Any) -> str:

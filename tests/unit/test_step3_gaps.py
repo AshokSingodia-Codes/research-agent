@@ -64,8 +64,8 @@ def test_render_yaml_and_deploy_workflow_structure():
     assert "envVarGroups:" in render_txt
     assert "preDeployCommand: alembic upgrade head" in render_txt
     assert "healthCheckPath: /health" in render_txt
-    assert render_txt.count("fromDatabase:") == 2
-    assert render_txt.count("fromGroup: research-agent-secrets") == 2
+    assert render_txt.count("fromDatabase:") == 3
+    assert render_txt.count("fromGroup: research-agent-secrets") == 3
 
     deploy_txt = Path(".github/workflows/deploy.yml").read_text(encoding="utf-8")
     assert "workflow_run:" in deploy_txt

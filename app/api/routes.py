@@ -8,6 +8,7 @@ from fastapi.responses import StreamingResponse
 from app.api.auth import (
     check_and_increment_user_quotas,
     check_research_rate_limit,
+    check_user_concurrency_limit,
     create_stream_token,
     is_admin_user,
     verify_api_key,
@@ -140,6 +141,7 @@ async def create_research_run(
             return ResearchRunResponse.model_validate(cached)
 
     check_research_rate_limit(caller_id)
+    await check_user_concurrency_limit(caller_id)
     await check_and_increment_user_quotas(caller_id)
     run_id = f"run_{uuid.uuid4().hex[:12]}"
 

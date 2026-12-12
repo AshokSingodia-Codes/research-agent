@@ -1,154 +1,50 @@
-# Deployment Guide for Multi-Agent Research Assistant
+# Production Deployment Guide
 
-This guide covers deployment options for the Multi-Agent Research Assistant across Docker, Container platforms, and Linux/Cloud Virtual Private Servers (VPS).
+## 1. Prerequisites & Required Environment Variables
 
----
+| Variable | Format / Constraint | Required |
+| :--- | :--- | :--- |
+| `ENV` | `production` | Yes |
+| `DATABASE_URL` | `postgresql+asyncpg://...` (Render `postgres://...` is auto-converted) | Yes |
+| `REDIS_URL` | `rediss://...` or `redis://...` (must not be `localhost`) | Yes |
+| `USE_FAKE_REDIS` | `false` | Yes |
+| `API_KEY_PEPPER` | Random hex/string, **>= 16 chars** (shared across API, worker, cron) | Yes |
+| `STREAM_TOKEN_SECRET` | Random hex/string, **>= 32 chars** (shared across API, worker) | Yes |
+| `CHECKPOINT_HMAC_KEY` | Random hex/string, **>= 32 chars** (shared across API, worker) | Yes |
+| `CORS_ORIGINS` | JSON array of allowed origins, e.g. `["https://app.example.com"]` (no `*`) | Yes |
+| `ADMIN_API_KEY` | Random ops key | Recommended |
+| `METRICS_TOKEN` | Random bearer token for `/metrics` | Recommended |
+| `GROQ_API_KEY` / `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` / `TAVILY_API_KEY` | Provider keys (configure in dashboard secrets) | At least 1 LLM key |
+| `MAX_ACTIVE_RUNS_PER_USER` | Integer (default `3`) | Optional |
 
-## 1. Environment Configuration
+## 2. Ordered Production Deployment Steps (Render Blueprint)
 
-Before deploying, ensure your `.env` file is configured with production-grade settings:
+1. **Sync Blueprint**: Connect the repository and sync `render.yaml`. This provisions:
+   - `multiagent-research-db` (PostgreSQL)
+   - `multiagent-research-redis` (Redis with `maxmemoryPolicy: noeviction`)
+   - `research-agent-secrets` (`envVarGroup` with auto-generated `API_KEY_PEPPER`, `STREAM_TOKEN_SECRET`, `CHECKPOINT_HMAC_KEY`)
+   - `multiagent-research-api` (Web service with `preDeployCommand: alembic upgrade head`, `healthCheckPath: /health`, `--timeout-graceful-shutdown 30`)
+   - `multiagent-research-worker` (`python -m app.worker`, no migrations)
+   - `multiagent-research-retention` (Daily cron `0 3 * * *` running `python -m app.admin purge-expired`)
+2. **Set Provider Secrets & CORS**: In the Render dashboard, set `GROQ_API_KEY`, `TAVILY_API_KEY` (and any fallback provider keys), and `CORS_ORIGINS` on the API and worker.
+3. **Verify Health & Readiness**:
+   - `GET /health` -> `200 {"status": "ok"}`
+   - `GET /ready` -> `200 {"status": "ready", "redis": "ok", "db": "ok"}`
+4. **Create First User & API Key**:
+   Open a shell on `multiagent-research-api` and run:
+   ```bash
+   python -m app.admin create-user --email admin@example.com --issue-key
+   ```
+5. **Run Smoke Test**:
+   ```bash
+   SMOKE_BASE_URL=https://<your-api-url> SMOKE_API_KEY=<issued-key> python scripts/smoke_test.py
+   ```
 
-```env
-# Runtime Environment
-ENV=production
-API_KEY=your-secure-production-api-key-here
-CORS_ORIGINS=["https://yourdomain.com"]
+## 3. Rollback Procedure
 
-# LLM Providers
-ANTHROPIC_API_KEY=sk-ant-...
-GROQ_API_KEY=gsk_...
-TAVILY_API_KEY=tvly-...
-
-# Redis & Concurrency
-USE_FAKE_REDIS=false
-REDIS_URL=redis://redis:6379/0
-RUN_WORKER_INPROCESS=false
-
-# Budget Limits
-GLOBAL_BUDGET_DOLLARS=20.00
-MAX_SUBQUESTIONS=5
-MAX_SEARCHES_PER_SUBQUESTION=3
-```
-
----
-
-## 2. Option A: Docker Compose (Single Host / VM)
-
-The project includes an optimized multi-stage [Dockerfile](file:///e:/7thsem/learning/projects/multiagent/Dockerfile) and [docker-compose.yml](file:///e:/7thsem/learning/projects/multiagent/docker-compose.yml).
-
-### Services Architecture:
-1. **`redis`**: Redis 7.2 Alpine persistence store with AOF enabled.
-2. **`api`**: FastAPI Web & SSE API running on port `8000`.
-3. **`worker`**: Python background stream worker (`app.worker`) consuming queue jobs and executing LangGraph research nodes.
-
-### Commands:
-
-```bash
-# 1. Build and run all services in background
-docker compose up -d --build
-
-# 2. View streaming logs
-docker compose logs -f
-
-# 3. Check health status
-docker compose ps
-
-# 4. Stop all services cleanly
-docker compose down
-```
-
----
-
-## 3. Option B: Cloud Container Deployment (Render / Railway / Fly.io / AWS ECS)
-
-### Architecture on Cloud:
-Deploy two separate services and a managed Redis instance:
-
-1. **Managed Redis**:
-   - Provision a Redis instance (Upstash, Redis Cloud, or Cloud Provider Managed Redis).
-   - Copy the connection URL (`rediss://default:password@host:port`).
-
-2. **Web Service (API)**:
-   - **Build Command**: `pip install -r requirements.txt`
-   - **Start Command**: `uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 2`
-   - **Env Vars**: Set `REDIS_URL`, `API_KEY`, `USE_FAKE_REDIS=false`, `RUN_WORKER_INPROCESS=false`, LLM keys.
-
-3. **Background Worker Service**:
-   - **Start Command**: `python -m app.worker`
-   - **Env Vars**: Same `REDIS_URL` and API keys.
-
----
-
-## 4. Option C: Linux VPS Deployment (Ubuntu / Debian Systemd)
-
-If deploying directly to an Ubuntu/Debian server without Docker:
-
-### 1. Install Redis & Python
-```bash
-sudo apt update && sudo apt install -y python3-pip python3-venv redis-server curl
-sudo systemctl enable --now redis-server
-```
-
-### 2. Set Up Application
-```bash
-cd /opt
-sudo git clone <your-repo-url> multiagent
-cd multiagent
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-nano .env # Configure secrets
-```
-
-### 3. Systemd Service for API (`/etc/systemd/system/research-api.service`)
-```ini
-[Unit]
-Description=Research Agent FastAPI Server
-After=network.target redis-server.service
-
-[Service]
-Type=simple
-User=www-data
-WorkingDirectory=/opt/multiagent
-EnvironmentFile=/opt/multiagent/.env
-ExecStart=/opt/multiagent/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
-
-### 4. Systemd Service for Stream Worker (`/etc/systemd/system/research-worker.service`)
-```ini
-[Unit]
-Description=Research Agent Stream Worker
-After=network.target redis-server.service
-
-[Service]
-Type=simple
-User=www-data
-WorkingDirectory=/opt/multiagent
-EnvironmentFile=/opt/multiagent/.env
-ExecStart=/opt/multiagent/.venv/bin/python -m app.worker
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
-
-### 5. Enable and Start Services
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now research-api research-worker
-sudo systemctl status research-api research-worker
-```
-
----
-
-## 5. Post-Deployment Verification
-
-Check endpoints:
-- **Healthcheck**: `GET /health` -> `{"status":"ok"}`
-- **Metrics**: `GET /metrics` -> Prometheus metrics counters for runs, costs, and citations
-- **Web UI**: Navigate to `http://<your-host>:8000/`
+1. **Application Rollback**: In Render Dashboard -> **Events / Deploys**, select the previous known-good deploy and click **Rollback**.
+2. **Database Schema Rollback** (only if a migration introduced breaking schema changes):
+   ```bash
+   alembic downgrade -1
+   ```
+3. **Database Point-in-Time / Dump Restore**: Follow [RUNBOOK.md](RUNBOOK.md#5-retention-cleanup--postgres-backups) to restore from Render snapshot or `pg_restore`.

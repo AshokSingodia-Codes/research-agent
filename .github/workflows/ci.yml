@@ -2,9 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, production-hardening ]
   pull_request:
-    branches: [ main, master ]
 
 jobs:
   lint:
@@ -82,7 +81,7 @@ jobs:
       - name: pip-audit
         run: |
           pip install pip-audit
-          pip-audit -r requirements/runtime.txt
+          pip-audit -r requirements/runtime.lock --no-deps
       - name: Gitleaks Secret Scan
         uses: gitleaks/gitleaks-action@v2
         env:
