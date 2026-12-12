@@ -88,6 +88,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Build Docker Image
         run: docker build -t research-agent:ci .
+      - name: Debug setuptools & Import Smoke Test
+        run: |
+          grep -iE "setuptools|wheel" requirements/runtime.lock || echo "No setuptools/wheel in runtime.lock"
+          docker run --rm --entrypoint sh research-agent:ci -c 'find / -xdev -iname "*setuptools*" -not -path "/proc/*" 2>/dev/null || true'
+          docker run --rm --entrypoint python research-agent:ci -c "import fastapi, uvicorn, redis, sqlalchemy, alembic; print('Imports OK')"
       - name: Trivy Container Scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
