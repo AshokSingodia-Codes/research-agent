@@ -518,7 +518,7 @@ async def _finalize_completed_state(run_id: str, final_state: dict[str, Any]) ->
         )
 
         final_status = RunStatus.COMPLETED
-        if coverage < 0.70:
+        if coverage < settings.citation_coverage_threshold:
             final_status = RunStatus.NEEDS_REVIEW
 
         validated_report_json = validated_report.model_dump_json()

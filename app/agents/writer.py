@@ -126,16 +126,19 @@ def write_report(
     conflicting = conflicting_evidence or []
 
     # Map findings to [C1]..[Cn] aliases
+    from app.services.sanitizer import wrap_untrusted_block
+
     alias_to_finding: dict[str, Finding] = {}
     findings_context = ""
     for idx, f in enumerate(findings, 1):
         alias = f"C{idx}"
         alias_to_finding[alias] = f
         alias_to_finding[str(idx)] = f
+        wrapped_excerpt = wrap_untrusted_block(f.snippet, label=alias)
         findings_context += (
             f"[{alias}] Source: {f.domain} ({f.source_url})\n"
             f"Claim: {f.claim}\n"
-            f"Excerpt: {f.snippet}\n\n"
+            f"Excerpt:\n{wrapped_excerpt}\n\n"
         )
 
     conflicts_context = ""

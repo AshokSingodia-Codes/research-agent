@@ -127,6 +127,7 @@ class Report(BaseModel):
     partial: bool = False
     degradation_reason: str | None = None
     citation_coverage: float = Field(default=1.0, ge=0.0, le=1.0)
+    warnings: list[str] = Field(default_factory=list)
 
 
 class ClaimCheck(BaseModel):

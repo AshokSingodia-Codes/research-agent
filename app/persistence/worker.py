@@ -112,8 +112,10 @@ class BackgroundWorker:
                     report=report,
                     verified_findings=findings,
                 )
+                from app.config import settings
+
                 final_status = RunStatus.COMPLETED
-                if coverage < 0.70:
+                if coverage < settings.citation_coverage_threshold:
                     final_status = RunStatus.NEEDS_REVIEW
                 if final_state.get("partial"):
                     final_status = RunStatus.COMPLETED

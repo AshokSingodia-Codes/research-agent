@@ -1,5 +1,4 @@
 import logging
-import re
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -98,11 +97,9 @@ def score_citation_support(
             continue
 
         if mock or settings.is_mock_llm:
-            # Deterministic NLI lexical overlap judge in mock mode
-            claim_words = set(re.findall(r"\w+", claim.lower()))
-            ev_words = set(re.findall(r"\w+", evidence.lower()))
-            overlap = len(claim_words.intersection(ev_words)) / max(len(claim_words), 1)
-            is_supported = overlap >= 0.35 or len(claim_words.intersection(ev_words)) >= 2
+            from app.services.citation_validator import check_claim_support_lexical
+
+            is_supported, overlap = check_claim_support_lexical(claim, evidence)
             if is_supported:
                 supported_count += 1
             else:

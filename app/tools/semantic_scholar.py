@@ -97,7 +97,13 @@ def search_semantic_scholar(
                 logger.debug(f"Semantic Scholar responded with status {resp.status_code}")
                 return []
         else:
-            with httpx.Client(timeout=12.0) as local_client:
+            from app.tools.fetch_extract import SSRFSafeTransport
+
+            with httpx.Client(
+                transport=SSRFSafeTransport(verify=True),
+                timeout=12.0,
+                follow_redirects=False,
+            ) as local_client:
                 resp = local_client.get(S2_SEARCH_API, params=params, headers=headers)
                 if resp.status_code == 200:
                     data = resp.json()

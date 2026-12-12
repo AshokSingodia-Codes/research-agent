@@ -450,6 +450,11 @@ class RedisStore:
         client = self.get_client()
         key = f"research:trace:{run_id}"
         data = step_data.model_dump() if hasattr(step_data, "model_dump") else step_data
+        step_id = data.get("step_id") if isinstance(data, dict) else None
+        if step_id:
+            ids_key = f"research:trace_ids:{run_id}"
+            if not client.sadd(ids_key, str(step_id)):
+                return
         client.rpush(key, json.dumps(data, default=str))
         self.sync_to_disk()
 
@@ -494,6 +499,7 @@ class RedisStore:
         keys = [
             f"research:state:{run_id}",
             f"research:trace:{run_id}",
+            f"research:trace_ids:{run_id}",
             f"research:report:{run_id}",
             f"research:lock:{run_id}",
             f"research:cancel:{run_id}",

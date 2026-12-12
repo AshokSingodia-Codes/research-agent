@@ -86,6 +86,8 @@ def critique_report(
     finding_by_url = {f.source_url: f for f in findings}
 
     # Extract cited claims from report
+    from app.services.sanitizer import wrap_untrusted_block
+
     claims = split_cited_claims(draft_report)
     claims_context = ""
     for idx, (claim_text, keys) in enumerate(claims[:15], 1):
@@ -95,7 +97,7 @@ def critique_report(
             if c_info:
                 f = findings_by_id.get(c_info.finding_id) or finding_by_url.get(c_info.source_url)
                 if f:
-                    cited_snippets.append(f"[{k}] {f.snippet}")
+                    cited_snippets.append(f"[{k}] {wrap_untrusted_block(f.snippet, label=f'ev_{idx}_{k}')}")
         claims_context += (
             f"Claim {idx}: {claim_text}\n"
             f"Cited Evidence: {' | '.join(cited_snippets) if cited_snippets else 'No matching evidence found'}\n\n"

@@ -48,12 +48,15 @@ def research_subquestion(
     """
     docs_summary = ""
     if source_documents:
+        from app.services.sanitizer import wrap_untrusted_block
+
         for idx, doc in enumerate(source_documents, 1):
+            wrapped_text = wrap_untrusted_block(doc.get("text", "")[:1200], label=f"doc_{idx}")
             docs_summary += (
                 f"\n--- Source Document {idx} ---\n"
                 f"URL: {doc.get('url', 'unknown')}\n"
                 f"Domain: {doc.get('domain', 'unknown')}\n"
-                f"Text: {doc.get('text', '')[:1200]}\n"
+                f"Text:\n{wrapped_text}\n"
             )
     else:
         docs_summary = "No pre-fetched source documents provided. Synthesize initial factual findings."

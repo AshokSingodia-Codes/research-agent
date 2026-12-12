@@ -74,7 +74,14 @@ def search_arxiv(
     }
     should_close = False
     if client is None:
-        client = httpx.Client(timeout=8.0, headers={"User-Agent": "multiagent-research/1.0"})
+        from app.tools.fetch_extract import SSRFSafeTransport
+
+        client = httpx.Client(
+            transport=SSRFSafeTransport(verify=True),
+            timeout=8.0,
+            follow_redirects=False,
+            headers={"User-Agent": "multiagent-research/1.0"},
+        )
         should_close = True
 
     try:

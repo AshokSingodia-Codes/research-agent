@@ -54,6 +54,20 @@ def _check_cancellation(state: dict[str, Any]) -> bool:
         return False
 
 
+def _persist_traces(run_id: str, traces: list[Any]) -> None:
+    """Persists step traces incrementally to Redis so failed/cancelled runs keep their traces."""
+    if not run_id or run_id == "run_default":
+        return
+    try:
+        from app.persistence.redis_store import redis_store
+
+        for t in traces:
+            if t is not None:
+                redis_store.append_trace_step(run_id, t)
+    except Exception as exc:
+        logger.debug("Incremental trace persistence skipped for %s: %s", run_id, exc)
+
+
 def plan_node(state: AgentState) -> dict[str, Any]:
     """Plan Node: Decomposes question into structured SubQuestions."""
     if _check_cancellation(state):
@@ -71,6 +85,7 @@ def plan_node(state: AgentState) -> dict[str, Any]:
     try:
         guard.check_before_call(estimated_tokens=500)
         plan, trace = plan_research(topic=question, run_id=run_id, parent_step_id=None, budget_guard=guard)
+        _persist_traces(run_id, [trace])
         return {
             "plan": plan,
             "current_subquestion_idx": 0,
@@ -202,6 +217,7 @@ def _execute_research_one_core(payload: dict[str, Any]) -> dict[str, Any]:
             run_id=run_id,
             budget_guard=guard,
         )
+        _persist_traces(run_id, [trace])
 
         return {
             "findings": findings_res.findings,
@@ -231,6 +247,7 @@ def _execute_research_one_core(payload: dict[str, Any]) -> dict[str, Any]:
             error=str(e),
             output_data={"status": "degraded_fallback", "findings_count": len(fallback_findings)},
         )
+        _persist_traces(run_id, [failed_trace])
         return {
             "findings": fallback_findings,
             "findings_by_subquestion": {sub_q.id: fallback_findings},
@@ -351,6 +368,7 @@ def review_all_node(state: AgentState) -> dict[str, Any]:
             if sub_q.id not in completed_ids:
                 completed_ids.append(sub_q.id)
 
+    _persist_traces(run_id, new_traces)
     return {
         "retry_counts": retry_counts,
         "completed_subquestion_ids": completed_ids,
@@ -411,6 +429,7 @@ def write_node(state: AgentState) -> dict[str, Any]:
             run_id=run_id,
             budget_guard=guard,
         )
+        _persist_traces(run_id, [trace])
         return {
             "draft_report": report,
             "revision_loops": revision_count,
@@ -465,6 +484,7 @@ def critic_node(state: AgentState) -> dict[str, Any]:
             run_id=run_id,
             budget_guard=guard,
         )
+        _persist_traces(run_id, [trace])
 
         final_draft = draft_report
         if critique.unsupported_claims:

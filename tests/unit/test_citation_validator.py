@@ -103,5 +103,5 @@ def test_citation_validator_filters_hallucinated_sources():
     assert len(validated.citations) == 1
     assert "[1]" in validated.citations
     assert "[2]" not in validated.citations
-    assert len(warnings) == 1
-    assert "fake-hallucinated-source.com" in warnings[0]
+    assert any("fake-hallucinated-source.com" in w for w in warnings)
+    assert any("below threshold 0.80" in w for w in warnings)

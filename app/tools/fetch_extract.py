@@ -138,90 +138,151 @@ class SSRFSafeTransport(httpx.HTTPTransport):
             logger.debug(f"SSRFSafeTransport could not replace pool backend: {e}")
 
 
+ALLOWED_CONTENT_TYPES = (
+    "text/html",
+    "application/xhtml+xml",
+    "text/plain",
+    "application/pdf",
+)
+
+
+def _is_allowed_content_type(content_type: str | None) -> bool:
+    if not content_type:
+        return True  # Allow when mocked/omitted
+    mime = content_type.split(";")[0].strip().lower()
+    if not mime:
+        return True
+    return mime in ALLOWED_CONTENT_TYPES
+
+
+def _extract_pdf_text(content_bytes: bytes) -> str:
+    """Extracts text from bounded PDF bytes using pypdf."""
+    import io
+
+    from pypdf import PdfReader
+
+    reader = PdfReader(io.BytesIO(content_bytes))
+    pages_text: list[str] = []
+    for page in reader.pages[:20]:
+        txt = page.extract_text() or ""
+        if txt.strip():
+            pages_text.append(txt.strip())
+    return "\n\n".join(pages_text)
+
+
+def _safe_http_get(
+    url: str,
+    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+    headers: dict[str, str] | None = None,
+) -> tuple[httpx.Response | None, ToolStatus]:
+    """Performs an SSRF-safe GET with connect-time peer-IP validation and per-hop redirect checks."""
+    is_safe, reason = is_safe_url(url)
+    if not is_safe:
+        logger.warning(f"SSRF protection blocked fetch for URL '{url}': {reason}")
+        return None, ToolStatus.BLOCKED
+
+    req_headers = headers or DEFAULT_HEADERS
+    transport = SSRFSafeTransport(verify=True)
+    with httpx.Client(
+        transport=transport,
+        timeout=timeout_seconds,
+        follow_redirects=False,
+        headers=req_headers,
+        verify=True,
+    ) as client:
+        current_url = url
+        hops = 0
+        while True:
+            hop_safe, hop_reason = is_safe_url(current_url)
+            if not hop_safe:
+                logger.warning(f"SSRF blocked hop to URL '{current_url}': {hop_reason}")
+                return None, ToolStatus.BLOCKED
+
+            resp = client.get(current_url)
+            if resp.status_code in (301, 302, 303, 307, 308):
+                hops += 1
+                if hops > MAX_REDIRECTS:
+                    logger.warning(f"Exceeded max redirects ({MAX_REDIRECTS}) starting from {url}")
+                    return None, ToolStatus.BLOCKED
+
+                location = resp.headers.get("Location")
+                if not location:
+                    return None, ToolStatus.PARSE_ERROR
+
+                from urllib.parse import urljoin
+
+                next_url = urljoin(current_url, location)
+                next_safe, next_reason = is_safe_url(next_url)
+                if not next_safe:
+                    logger.warning(f"SSRF blocked redirect target '{next_url}': {next_reason}")
+                    return None, ToolStatus.BLOCKED
+
+                current_url = next_url
+                continue
+
+            return resp, ToolStatus.OK
+
+
+def _extract_response_bytes(resp: Any) -> bytes:
+    raw_content = getattr(resp, "content", None)
+    if not isinstance(raw_content, bytes) or (not raw_content and isinstance(getattr(resp, "text", None), str)):
+        raw_content = (getattr(resp, "text", "") or "").encode("utf-8", errors="replace")
+    if len(raw_content) > MAX_RESPONSE_BYTES:
+        logger.warning(f"Response size exceeded {MAX_RESPONSE_BYTES} bytes cap. Truncating.")
+    return raw_content[:MAX_RESPONSE_BYTES]
+
+
 def extract_full_page(
     url: str,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     token_cap: int = 2500,
 ) -> tuple[str, ToolStatus]:
     """
-    Fetches full page HTML and extracts readable article text via trafilatura.
+    Fetches full page HTML or PDF and extracts readable text.
     Enforces SSRF prevention, manual redirect following (max 3), connect-time validation,
-    and response size truncation (2 MB).
+    content-type filtering, and response size cap (2 MB).
     Returns: (extracted_text, status)
     """
-    # 1. SSRF Safety Check on initial URL
-    is_safe, reason = is_safe_url(url)
-    if not is_safe:
-        logger.warning(f"SSRF protection blocked fetch for URL '{url}': {reason}")
-        return "", ToolStatus.BLOCKED
-
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    }
+    from app.services.sanitizer import sanitize_untrusted_text
 
     try:
-        transport = SSRFSafeTransport(verify=True)
-        with httpx.Client(
-            transport=transport,
-            timeout=timeout_seconds,
-            follow_redirects=False,
-            headers=headers,
-            verify=True,
-        ) as client:
-            current_url = url
-            resp = None
-            hops = 0
+        resp, hop_status = _safe_http_get(url, timeout_seconds=timeout_seconds, headers=DEFAULT_HEADERS)
+        if resp is None:
+            return "", hop_status
 
-            while True:
-                # Validate URL on every hop
-                hop_safe, hop_reason = is_safe_url(current_url)
-                if not hop_safe:
-                    logger.warning(f"SSRF blocked hop to URL '{current_url}': {hop_reason}")
-                    return "", ToolStatus.BLOCKED
+        if resp.status_code in (401, 402):
+            return "", ToolStatus.PAYWALLED
+        elif resp.status_code in (403, 429):
+            return "", ToolStatus.BLOCKED if resp.status_code == 403 else ToolStatus.RATE_LIMITED
+        elif resp.status_code >= 400:
+            return "", ToolStatus.PARSE_ERROR
 
-                resp = client.get(current_url)
+        resp_headers = getattr(resp, "headers", {}) or {}
+        content_type = resp_headers.get("Content-Type") or resp_headers.get("content-type")
+        if isinstance(content_type, str) and not _is_allowed_content_type(content_type):
+            logger.warning(f"Blocked unsupported Content-Type '{content_type}' for {url}")
+            return "", ToolStatus.BLOCKED
 
-                # Check for redirect responses
-                if resp.status_code in (301, 302, 303, 307, 308):
-                    hops += 1
-                    if hops > MAX_REDIRECTS:
-                        logger.warning(f"Exceeded max redirects ({MAX_REDIRECTS}) starting from {url}")
-                        return "", ToolStatus.BLOCKED
+        # Enforce 2 MB max response limit
+        content_bytes = _extract_response_bytes(resp)
 
-                    location = resp.headers.get("Location")
-                    if not location:
-                        return "", ToolStatus.PARSE_ERROR
-
-                    from urllib.parse import urljoin
-
-                    next_url = urljoin(current_url, location)
-                    next_safe, next_reason = is_safe_url(next_url)
-                    if not next_safe:
-                        logger.warning(f"SSRF blocked redirect target '{next_url}': {next_reason}")
-                        return "", ToolStatus.BLOCKED
-
-                    current_url = next_url
-                    continue
-
-                break
-
-            if resp.status_code in (401, 402):
-                return "", ToolStatus.PAYWALLED
-            elif resp.status_code in (403, 429):
-                return "", ToolStatus.BLOCKED if resp.status_code == 403 else ToolStatus.RATE_LIMITED
-            elif resp.status_code >= 400:
+        is_pdf = (isinstance(content_type, str) and "application/pdf" in content_type.lower()) or url.lower().endswith(".pdf")
+        if is_pdf:
+            try:
+                extracted = _extract_pdf_text(content_bytes)
+            except Exception as e:
+                logger.warning(f"PDF extraction failure for {url}: {e}")
                 return "", ToolStatus.PARSE_ERROR
+            if not extracted:
+                return "", ToolStatus.PARSE_ERROR
+            extracted = sanitize_untrusted_text(extracted)
+            char_limit = token_cap * 4
+            if len(extracted) > char_limit:
+                extracted = extracted[:char_limit] + "\n...[truncated to token cap]"
+            return extracted, ToolStatus.OK
 
-            # Enforce 2 MB max response limit
-            raw_content = getattr(resp, "content", b"")
-            if not isinstance(raw_content, bytes):
-                raw_content = getattr(resp, "text", "").encode("utf-8", errors="replace")
-            content_bytes = raw_content[:MAX_RESPONSE_BYTES]
-            if len(raw_content) > MAX_RESPONSE_BYTES:
-                logger.warning(f"Response size exceeded {MAX_RESPONSE_BYTES} bytes cap for {current_url}. Truncating.")
-            encoding = getattr(resp, "encoding", None) or "utf-8"
-            html_content = content_bytes.decode(encoding, errors="replace")
+        encoding = getattr(resp, "encoding", None) or "utf-8"
+        html_content = content_bytes.decode(encoding, errors="replace")
 
     except httpx.TooManyRedirects:
         logger.warning(f"Exceeded max redirects ({MAX_REDIRECTS}) fetching {url}")
@@ -266,6 +327,8 @@ def extract_full_page(
     if not extracted:
         return "", ToolStatus.PARSE_ERROR
 
+    extracted = sanitize_untrusted_text(extracted)
+
     # Truncate to token cap (~4 chars per token)
     char_limit = token_cap * 4
     if len(extracted) > char_limit:
@@ -281,45 +344,44 @@ def extract_page_content(
 ) -> tuple[str | None, str | None]:
     """
     Fetches and extracts clean, readable text from a target URL with BeautifulSoup.
-    Ported from src/tools/extractor.py.
-    Returns: (extracted_text, error_reason)
-    Never raises an uncaught exception.
+    Uses SSRF-safe transport, per-hop redirect validation, content-type check, and size cap.
     """
     try:
         from bs4 import BeautifulSoup
 
-        safe, _ = is_safe_url(url)
-        if not safe:
-            return None, "blocked"
+        from app.services.sanitizer import sanitize_untrusted_text
 
-        with httpx.Client(
-            headers=DEFAULT_HEADERS,
-            follow_redirects=True,
-            timeout=timeout_seconds,
-            verify=True,
-        ) as client:
-            resp = client.get(url)
+        resp, hop_status = _safe_http_get(url, timeout_seconds=timeout_seconds, headers=DEFAULT_HEADERS)
+        if resp is None:
+            return None, "blocked" if hop_status == ToolStatus.BLOCKED else "parse_error"
 
-            if resp.status_code in (401, 403):
-                return None, f"paywalled_or_forbidden (HTTP {resp.status_code})"
-            if resp.status_code == 429:
-                return None, "rate_limited"
-            if resp.status_code >= 400:
-                return None, f"http_error_{resp.status_code}"
+        if resp.status_code in (401, 403):
+            return None, f"paywalled_or_forbidden (HTTP {resp.status_code})"
+        if resp.status_code == 429:
+            return None, "rate_limited"
+        if resp.status_code >= 400:
+            return None, f"http_error_{resp.status_code}"
 
-            html = resp.text
-            soup = BeautifulSoup(html, "html.parser")
+        resp_headers = getattr(resp, "headers", {}) or {}
+        content_type = resp_headers.get("Content-Type") or resp_headers.get("content-type")
+        if isinstance(content_type, str) and not _is_allowed_content_type(content_type):
+            return None, "blocked_content_type"
 
-            for tag in soup(["script", "style", "nav", "footer", "header", "noscript", "svg", "aside"]):
-                tag.decompose()
+        content_bytes = _extract_response_bytes(resp)
+        html = content_bytes.decode(getattr(resp, "encoding", None) or "utf-8", errors="replace")
 
-            text = soup.get_text(separator=" ", strip=True)
-            text = re.sub(r"\s+", " ", text).strip()
+        soup = BeautifulSoup(html, "html.parser")
+        for tag in soup(["script", "style", "nav", "footer", "header", "noscript", "svg", "aside"]):
+            tag.decompose()
 
-            if not text:
-                return None, "empty_content"
+        text = soup.get_text(separator=" ", strip=True)
+        text = re.sub(r"\s+", " ", text).strip()
+        text = sanitize_untrusted_text(text)
 
-            return text[:max_length], None
+        if not text:
+            return None, "empty_content"
+
+        return text[:max_length], None
 
     except httpx.TimeoutException:
         return None, "timeout"
