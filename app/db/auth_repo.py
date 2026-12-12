@@ -104,3 +104,63 @@ async def get_user_quotas(user_id: str) -> tuple[int, float]:
         run_limit = user.daily_run_limit if user.daily_run_limit is not None else settings.daily_run_limit
         usd_cap = user.daily_usd_cap if user.daily_usd_cap is not None else settings.daily_usd_cap
         return (run_limit, usd_cap)
+
+
+async def create_user(
+    email: str,
+    user_id: str | None = None,
+    daily_run_limit: int | None = None,
+    daily_usd_cap: float | None = None,
+) -> User:
+    """Creates a user by email if not already present and returns the User."""
+    await init_db()
+    async with get_db_session() as s:
+        existing = (await s.execute(select(User).where(User.email == email))).scalar_one_or_none()
+        if existing is not None:
+            return existing
+        uid = user_id or f"usr_{uuid.uuid4().hex[:12]}"
+        user = User(
+            id=uid,
+            email=email,
+            is_active=True,
+            daily_run_limit=daily_run_limit,
+            daily_usd_cap=daily_usd_cap,
+        )
+        s.add(user)
+        await s.flush()
+        return user
+
+
+async def issue_key_for_email(email: str, raw_key: str, label: str = "cli") -> tuple[User, ApiKey]:
+    """Issues and stores a hashed API key for an existing active user looked up by email."""
+    await init_db()
+    key_hash = hash_api_key(raw_key)
+    async with get_db_session() as s:
+        user = (await s.execute(select(User).where(User.email == email, User.is_active.is_(True)))).scalar_one_or_none()
+        if user is None:
+            raise ValueError(f"Active user with email '{email}' not found.")
+        api_key_row = ApiKey(
+            id=f"key_{uuid.uuid4().hex[:12]}",
+            user_id=user.id,
+            key_hash=key_hash,
+            label=label,
+            is_active=True,
+        )
+        s.add(api_key_row)
+        await s.flush()
+        return user, api_key_row
+
+
+async def revoke_api_key(key_id: str) -> bool:
+    """Revokes an API key by its ID. Returns True if found and revoked, False otherwise."""
+    from datetime import UTC, datetime
+
+    await init_db()
+    async with get_db_session() as s:
+        key_row = await s.get(ApiKey, key_id)
+        if key_row is None:
+            return False
+        key_row.is_active = False
+        key_row.revoked_at = datetime.now(UTC)
+        await s.flush()
+        return True

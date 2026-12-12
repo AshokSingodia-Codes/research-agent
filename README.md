@@ -1,6 +1,6 @@
 # Research Agent
 
-[![CI](https://github.com/OWNER/research-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/research-agent/actions/workflows/ci.yml)
+[![CI](https://github.com/AshokSingodia-Codes/research-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/AshokSingodia-Codes/research-agent/actions/workflows/ci.yml)
 
 A production-ready multi-agent research platform built with **FastAPI**, **LangGraph**, **Redis Streams**, and **PostgreSQL** (SQLAlchemy 2 async + Alembic).
 
@@ -58,6 +58,8 @@ pip install -r requirements/dev.txt
 cp .env.example .env
 # Set ENV=development and run migrations
 alembic upgrade head
+# Create a user and issue an API key (printed once)
+python -m app.admin create-user --email you@example.com --issue-key
 # Start API and Worker
 uvicorn app.main:app --reload
 python -m app.worker
@@ -75,8 +77,20 @@ pytest --cov=app --cov-fail-under=80
 ## Deployment
 
 - **Docker Compose**: `docker compose up --build` starts Redis (`--maxmemory-policy noeviction`), API, Worker (`python -m app.worker`), and optional UI.
-- **Render**: Configured in `render.yaml` with `healthCheckPath: /ready` and `maxmemoryPolicy: noeviction`.
+- **Render**: Configured in `render.yaml` with PostgreSQL (`databases:` + shared `envVarGroups`), `preDeployCommand: alembic upgrade head` on the API service, `healthCheckPath: /health`, and `maxmemoryPolicy: noeviction`.
 - **Database Migrations**: Run `alembic upgrade head` before starting API/Worker in production.
+
+## User & API Key Management (`app.admin`)
+
+```bash
+python -m app.admin create-user --email alice@example.com --issue-key
+python -m app.admin issue-key --email alice@example.com
+python -m app.admin revoke-key --key-id key_123456abcdef
+```
+
+## Frontend Known Limitation
+
+- The browser dashboard (`static/js/app.js`) stores the API key **in memory only** (never in `localStorage` or cookies) to prevent XSS exfiltration across sessions. Users must re-enter their API key on page reload.
 
 ## Environment Variables
 

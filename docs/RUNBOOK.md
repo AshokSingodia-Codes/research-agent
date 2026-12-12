@@ -22,7 +22,13 @@ python -m app.worker dlq requeue
   - Completed runs, reports, and traces remain readable from PostgreSQL via `/v1/research/{id}*`.
 
 ## 3. Rotating Keys & Secrets
-- **API Keys**: Issue a new key in `api_keys` for the user, distribute it, then set `is_active = false` and `revoked_at = now()` on the old key.
+- **API Keys (Admin CLI)**:
+  ```bash
+  python -m app.admin create-user --email user@example.com --issue-key
+  python -m app.admin issue-key --email user@example.com
+  python -m app.admin revoke-key --key-id <key_id>
+  ```
+  Each issued key is printed to stdout once and stored only as a salted/peppered SHA-256 hash.
 - **`STREAM_TOKEN_SECRET`**: Safe to rotate with a brief overlap (tokens expire in 60s).
 - **`CHECKPOINT_HMAC_KEY`**: Rotate during a maintenance window when no runs are in flight (in-flight checkpoints signed with the old key will fail HMAC verification).
 - **`API_KEY_PEPPER`**: Requires re-hashing or re-issuing user API keys when rotated.

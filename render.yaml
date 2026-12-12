@@ -1,3 +1,18 @@
+databases:
+  - name: multiagent-research-db
+    region: oregon
+    plan: starter
+
+envVarGroups:
+  - name: research-agent-secrets
+    envVars:
+      - key: API_KEY_PEPPER
+        generateValue: true
+      - key: STREAM_TOKEN_SECRET
+        generateValue: true
+      - key: CHECKPOINT_HMAC_KEY
+        generateValue: true
+
 services:
   # 1. FastAPI Web Server
   - type: web
@@ -5,17 +20,17 @@ services:
     env: python
     region: oregon
     plan: starter
-    buildCommand: pip install -r requirements.txt
+    buildCommand: pip install -r requirements/runtime.txt
+    preDeployCommand: alembic upgrade head
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
-    healthCheckPath: /ready
+    healthCheckPath: /health
     envVars:
+      - fromGroup: research-agent-secrets
       - key: PYTHON_VERSION
         value: 3.12.3
       - key: ENV
         value: production
       - key: USE_FAKE_REDIS
-        value: "false"
-      - key: RUN_WORKER_INPROCESS
         value: "false"
       - key: REDIS_URL
         fromService:
@@ -23,21 +38,13 @@ services:
           name: multiagent-research-redis
           property: connectionString
       - key: DATABASE_URL
-        sync: false
-      - key: CHECKPOINT_HMAC_KEY
-        sync: false
-      - key: API_KEY_PEPPER
-        generateValue: true
+        fromDatabase:
+          name: multiagent-research-db
+          property: connectionString
       - key: ADMIN_API_KEY
         generateValue: true
       - key: METRICS_TOKEN
         generateValue: true
-      - key: STREAM_TOKEN_SECRET
-        generateValue: true
-      - key: CHECKPOINT_HMAC_KEY
-        generateValue: true
-      - key: DATABASE_URL
-        sync: false
       - key: CORS_ORIGINS
         value: '["https://research-agent-sooty-rho.vercel.app"]'
       - key: GROQ_API_KEY
@@ -62,7 +69,7 @@ services:
         sync: false
       - key: TAVILY_API_KEY
         sync: false
-      - key: SEMANTIC_SCHOLAR_API_KEY
+      - key: OPENALEX_API_KEY
         sync: false
       - key: MAX_SUBQUESTIONS
         value: "5"
@@ -75,9 +82,10 @@ services:
     env: python
     region: oregon
     plan: starter
-    buildCommand: pip install -r requirements.txt
+    buildCommand: pip install -r requirements/runtime.txt
     startCommand: python -m app.worker
     envVars:
+      - fromGroup: research-agent-secrets
       - key: PYTHON_VERSION
         value: 3.12.3
       - key: ENV
@@ -90,9 +98,9 @@ services:
           name: multiagent-research-redis
           property: connectionString
       - key: DATABASE_URL
-        sync: false
-      - key: CHECKPOINT_HMAC_KEY
-        sync: false
+        fromDatabase:
+          name: multiagent-research-db
+          property: connectionString
       - key: GROQ_API_KEY
         sync: false
       - key: GROQ_MODEL
@@ -113,12 +121,8 @@ services:
         sync: false
       - key: TAVILY_API_KEY
         sync: false
-      - key: SEMANTIC_SCHOLAR_API_KEY
+      - key: OPENALEX_API_KEY
         sync: false
-      - key: MAX_SUBQUESTIONS
-        value: "5"
-      - key: MAX_SEARCHES_PER_SUBQUESTION
-        value: "3"
 
   # 3. Redis Instance
   - type: redis

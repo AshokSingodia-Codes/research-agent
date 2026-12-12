@@ -1,13 +1,16 @@
 name: Deploy & Smoke Test
 
 on:
-  push:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
     branches: [ main ]
   workflow_dispatch:
 
 jobs:
   promote-and-smoke:
     name: Build, Promote & Smoke Test
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     services:
       redis:
@@ -51,14 +54,14 @@ jobs:
 
           async def smoke():
               await init_db()
-              await create_user_with_api_key(user_id="smoke_user", raw_key="smoke-test-key-12345")
+              await create_user_with_api_key(user_id="smoke_user", raw_key="smoke-ephemeral-key")
               async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
                   ready = await client.get("/ready")
                   assert ready.status_code == 200, ready.text
                   post = await client.post(
                       "/v1/research",
                       json={"question": "Smoke test consensus protocol"},
-                      headers={"X-API-Key": "smoke-test-key-12345"},
+                      headers={"X-API-Key": "smoke-ephemeral-key"},
                   )
                   assert post.status_code == 202, post.text
                   print("Smoke test passed:", post.json())
