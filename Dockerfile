@@ -37,7 +37,7 @@ COPY --from=builder /install /usr/local
 COPY . /app
 
 RUN pip uninstall -y setuptools wheel || true \
-    && rm -rf /usr/local/lib/python3.12/site-packages/setuptools* \
+    && find /usr /var /opt /etc /app -iname "*setuptools*" -exec rm -rf {} + 2>/dev/null || true \
     && chown -R appuser:appgroup /app
 USER appuser
 
