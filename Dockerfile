@@ -1,5 +1,5 @@
 # Multi-stage production Dockerfile for research-agent (API & Worker)
-FROM python:3.12-slim@sha256:9e01bf1ae5db7649a236da7be1e94ffbbbdd7a93f867dd0d8d5720d9e1f89fab AS builder
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS builder
 
 WORKDIR /build
 
@@ -15,7 +15,7 @@ COPY requirements/runtime.lock requirements/runtime.lock
 RUN pip install --no-cache-dir --require-hashes --prefix=/install -r requirements/runtime.lock
 
 # Final runtime image (read-only rootfs friendly: writable /tmp)
-FROM python:3.12-slim@sha256:9e01bf1ae5db7649a236da7be1e94ffbbbdd7a93f867dd0d8d5720d9e1f89fab AS runner
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS runner
 
 WORKDIR /app
 
@@ -25,9 +25,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     HOME=/tmp \
     UVICORN_WORKERS=1
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends \
     curl \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir --upgrade pip
 
 RUN groupadd -r appgroup && useradd -r -g appgroup -d /app appuser
 
