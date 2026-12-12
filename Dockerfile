@@ -28,14 +28,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends \
     curl \
     && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir --upgrade pip "setuptools>=78.1.1"
+    && pip install --no-cache-dir --upgrade pip \
+    && rm -rf /usr/local/lib/python3.12/ensurepip
 
 RUN groupadd -r appgroup && useradd -r -g appgroup -d /app appuser
 
 COPY --from=builder /install /usr/local
 COPY . /app
 
-RUN chown -R appuser:appgroup /app
+RUN pip uninstall -y setuptools wheel || true \
+    && rm -rf /usr/local/lib/python3.12/site-packages/setuptools* \
+    && chown -R appuser:appgroup /app
 USER appuser
 
 EXPOSE 8000
