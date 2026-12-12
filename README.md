@@ -51,19 +51,30 @@ All endpoints require `X-API-Key` (except `/health`, `/ready`, and SSE `/stream`
 | `GET` | `/ready` | Dependency readiness probe (Redis + DB) |
 | `GET` | `/metrics` | Prometheus metrics (requires `ADMIN_API_KEY` or `METRICS_TOKEN`) |
 
-## Quick Start (Local Development)
+## Quick Start (Local Development / Run Locally in 2 Minutes)
+
+Run the API + worker locally in 2 minutes using Mock LLM/Search mode (no external provider keys required):
 
 ```bash
 pip install -r requirements/dev.txt
 cp .env.example .env
-# Set ENV=development and run migrations
+# Set ENV=development, USE_FAKE_REDIS=true, MOCK_LLM=true, MOCK_SEARCH=true
+# and set DATABASE_URL=sqlite+aiosqlite:///./local.db
 alembic upgrade head
 # Create a user and issue an API key (printed once)
 python -m app.admin create-user --email you@example.com --issue-key
-# Start API and Worker
+# Start API and Worker (in two terminals)
 uvicorn app.main:app --reload
 python -m app.worker
 ```
+
+Or with Docker Compose (`docker-compose.prod-test.yml` for full Postgres + Redis + API + Worker):
+
+```bash
+docker compose -f docker-compose.prod-test.yml up --build
+```
+
+For interview prep, 60-second pitch, 5-minute demo script, and Q&A, see [docs/INTERVIEW.md](docs/INTERVIEW.md).
 
 Run tests, lint, and typecheck:
 
