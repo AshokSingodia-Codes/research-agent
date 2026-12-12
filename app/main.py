@@ -11,8 +11,6 @@ from app.api.metrics import router as metrics_router
 from app.api.routes import router as research_router
 from app.config import settings
 from app.db.session import init_db
-from app.persistence.redis_store import redis_store
-from app.persistence.worker import worker
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -52,44 +50,9 @@ async def lifespan(app: FastAPI):
     validate_production_security()
 
     # Initialize database tables
-    init_db()
-
-    # Startup: resume any incomplete or crashed workflows
-    await worker.resume_interrupted_runs()
-
-    # In-process worker task if RUN_WORKER_INPROCESS is true
-    worker_task = None
-    inprocess_worker = None
-    if settings.run_worker_inprocess:
-        import asyncio
-
-        from app.worker import ResearchStreamWorker
-
-        inprocess_worker = ResearchStreamWorker()
-
-        async def _safe_worker_loop():
-            import logging
-
-            log = logging.getLogger("app.main")
-            log.info("Starting in-process ResearchStreamWorker run_loop...")
-            try:
-                await inprocess_worker.run_loop()
-                log.info("In-process ResearchStreamWorker run_loop exited cleanly.")
-            except Exception as e:
-                log.exception(f"In-process stream worker crashed: {e}")
-
-        worker_task = asyncio.create_task(_safe_worker_loop())
+    await init_db()
 
     yield
-
-    # Shutdown
-    if worker_task is not None and inprocess_worker is not None:
-        inprocess_worker.stop()
-        try:
-            await asyncio.wait_for(worker_task, timeout=5.0)
-        except Exception:
-            pass
-    redis_store.flush()
 
 
 app = FastAPI(
@@ -155,8 +118,9 @@ app.add_middleware(
     allow_headers=["Content-Type", "X-API-Key", "Authorization", "Last-Event-ID", "Idempotency-Key"],
 )
 
-# Mount Routers
-app.include_router(research_router)
+# Mount Routers (/v1/research canonical + /research deprecated alias)
+app.include_router(research_router, prefix="/v1/research", tags=["Research Workflows"])
+app.include_router(research_router, prefix="/research", tags=["Research Workflows (Deprecated)"], deprecated=True)
 app.include_router(metrics_router)
 
 # Mount Static UI assets

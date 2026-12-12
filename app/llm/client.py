@@ -21,6 +21,37 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
 
+class ProviderCircuitBreaker:
+    """Per-provider circuit breaker with failure threshold and cooldown recovery."""
+
+    def __init__(self, failure_threshold: int = 3, recovery_timeout_s: float = 30.0):
+        self.failure_threshold = failure_threshold
+        self.recovery_timeout_s = recovery_timeout_s
+        self._failures: dict[str, int] = {}
+        self._opened_at: dict[str, float] = {}
+
+    def state(self, provider_name: str) -> str:
+        opened = self._opened_at.get(provider_name)
+        if opened is None:
+            return "closed"
+        if (time.time() - opened) >= self.recovery_timeout_s:
+            return "half_open"
+        return "open"
+
+    def is_open(self, provider_name: str) -> bool:
+        return self.state(provider_name) == "open"
+
+    def record_success(self, provider_name: str) -> None:
+        self._failures.pop(provider_name, None)
+        self._opened_at.pop(provider_name, None)
+
+    def record_failure(self, provider_name: str) -> None:
+        count = self._failures.get(provider_name, 0) + 1
+        self._failures[provider_name] = count
+        if count >= self.failure_threshold:
+            self._opened_at[provider_name] = time.time()
+
+
 class LLMClient:
     """
     Thin client wrapper for all LLM calls.
@@ -34,6 +65,7 @@ class LLMClient:
     def __init__(self):
         self._providers: dict[str, LLMProvider] = {}
         self._override_provider: LLMProvider | None = None
+        self.circuit_breaker = ProviderCircuitBreaker()
 
     def set_override_provider(self, provider: LLMProvider | None) -> None:
         """Sets a provider override (e.g., FakeProvider for tests)."""
@@ -171,15 +203,17 @@ class LLMClient:
         start_time = time.time()
         last_error_msg = ""
 
-        # Build provider fallback chain
-        provider_chain: list[tuple[LLMProvider, str]] = [(provider, chosen_model)]
-        
-        # Add fallback providers based on available verified keys (only in non-override production mode)
+        # Build provider fallback chain, skipping providers with open circuit breakers
+        raw_chain: list[tuple[LLMProvider, str]] = [(provider, chosen_model)]
         if self._override_provider is None:
             if provider.provider_name != "openrouter" and settings.openrouter_api_key:
-                provider_chain.append((self._get_or_create_provider("openrouter"), settings.openrouter_model))
+                raw_chain.append((self._get_or_create_provider("openrouter"), settings.openrouter_model))
             if provider.provider_name != "groq" and settings.groq_api_key:
-                provider_chain.append((self._get_or_create_provider("groq"), settings.groq_model))
+                raw_chain.append((self._get_or_create_provider("groq"), settings.groq_model))
+
+        provider_chain = [p for p in raw_chain if not self.circuit_breaker.is_open(p[0].provider_name)]
+        if not provider_chain:
+            provider_chain = raw_chain  # All circuits open: probe primary as last resort
 
         chain_idx = 0
         current_provider, current_model = provider_chain[0]
@@ -191,6 +225,7 @@ class LLMClient:
 
             try:
                 response = self._call_with_backoff(current_provider, current_messages, output_schema, current_model)
+                self.circuit_breaker.record_success(current_provider.provider_name)
                 total_tokens_in += response.tokens_in
                 total_tokens_out += response.tokens_out
                 total_cost_usd += response.cost_usd
@@ -218,6 +253,7 @@ class LLMClient:
                 return response.parsed, trace
 
             except RateLimitedError as rle:
+                self.circuit_breaker.record_failure(current_provider.provider_name)
                 # Quota or rate limit error: try failing over to next provider in chain
                 chain_idx += 1
                 if chain_idx < len(provider_chain):
@@ -240,6 +276,7 @@ class LLMClient:
                     budget_guard.record_repair_attempt()
 
                 if repair_attempts > max_repairs:
+                    self.circuit_breaker.record_failure(current_provider.provider_name)
                     # Check if another provider in chain can succeed before aborting
                     chain_idx += 1
                     if chain_idx < len(provider_chain):

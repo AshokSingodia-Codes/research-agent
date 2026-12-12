@@ -64,15 +64,26 @@ def pytest_collection_modifyitems(items):
             item.add_marker(pytest.mark.e2e)
 
 
+_SHARED_FAKE_SERVER = None
+
+
+def _get_fake_server():
+    global _SHARED_FAKE_SERVER
+    if _SHARED_FAKE_SERVER is None:
+        import fakeredis
+
+        _SHARED_FAKE_SERVER = fakeredis.FakeServer()
+    return _SHARED_FAKE_SERVER
+
+
 @pytest.fixture(autouse=True)
-def reset_rate_limiter_and_fake_llm(request, monkeypatch):
+async def reset_rate_limiter_and_fake_llm(request, monkeypatch):
     """
-    Resets Redis rate limiter keys, isolates fake Redis per test with a fresh instance
-    and no disk persistence (except for cross-process chaos tests which require disk sync),
-    and installs FakeProvider for deterministic test execution.
-    Prevents API tests from hitting 10 req/min limit.
+    Resets Redis rate limiter keys, isolates fake Redis per test with a fresh fakeredis instance,
+    initializes an isolated in-memory async SQLite DB, and installs FakeProvider.
     """
-    is_chaos = "chaos" in request.keywords
+    import fakeredis
+
     monkeypatch.setattr(settings, "env", "development")
     monkeypatch.setattr(settings, "mock_llm", "true")
     monkeypatch.setattr(settings, "mock_search", "true")
@@ -87,14 +98,15 @@ def reset_rate_limiter_and_fake_llm(request, monkeypatch):
     from app.db.auth_repo import create_user_with_api_key
     from app.db.session import init_db, reset_db_engine
 
-    reset_db_engine("sqlite:///:memory:")
-    init_db()
-    create_user_with_api_key(user_id="test_user", raw_key="test-ci-key-for-unit-tests-only", label="ci-test")
-    create_user_with_api_key(user_id="other_user", raw_key="other-user-key-for-ownership-tests", label="other-test")
+    await reset_db_engine("sqlite+aiosqlite:///:memory:")
+    await init_db()
+    await create_user_with_api_key(user_id="test_user", raw_key="test-ci-key-for-unit-tests-only", label="ci-test")
+    await create_user_with_api_key(user_id="other_user", raw_key="other-user-key-for-ownership-tests", label="other-test")
 
-    # Isolate fake redis per test (fresh instance, no disk persistence for unit/integration)
+    # Isolate fake redis per test (fresh instance)
     if settings.use_fake_redis:
-        redis_store.reset_fake_client(fresh_client=None, persist_disk=is_chaos)
+        fake_redis = fakeredis.FakeRedis(server=fakeredis.FakeServer(), decode_responses=True)
+        redis_store.set_client(fake_redis)
 
     client = redis_store.get_client()
     try:
@@ -107,7 +119,6 @@ def reset_rate_limiter_and_fake_llm(request, monkeypatch):
         )
         if keys:
             client.delete(*keys)
-        # Flush or trim stream
         client.delete("research:jobs")
         client.delete("research:jobs:dlq")
     except Exception:
@@ -117,14 +128,20 @@ def reset_rate_limiter_and_fake_llm(request, monkeypatch):
     llm_client.set_override_provider(fake)
     yield fake
     llm_client.set_override_provider(None)
-    if settings.use_fake_redis:
-        redis_store.reset_fake_client(fresh_client=None, persist_disk=False)
     global _INPROCESS_WORKER, _INPROCESS_TASK
     if _INPROCESS_WORKER is not None:
         _INPROCESS_WORKER.stop()
+        if _INPROCESS_TASK is not None and not _INPROCESS_TASK.done():
+            try:
+                await asyncio.wait_for(_INPROCESS_TASK, timeout=2.0)
+            except Exception:
+                _INPROCESS_TASK.cancel()
         _INPROCESS_WORKER.unregister_fake_worker()
         _INPROCESS_WORKER = None
         _INPROCESS_TASK = None
+    if settings.use_fake_redis:
+        redis_store.reset_client()
+    await reset_db_engine()
 
 
 @pytest.fixture

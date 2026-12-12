@@ -88,7 +88,7 @@ def verify_stream_token(run_id: str, token: str) -> str | None:
         return None
 
 
-def _authenticate_raw_key(raw_key: str) -> str:
+async def _authenticate_raw_key(raw_key: str) -> str:
     """Authenticates a raw X-API-Key against ADMIN_API_KEY or the hashed per-user DB keys. Returns user_id."""
     if not raw_key:
         raise HTTPException(
@@ -102,7 +102,7 @@ def _authenticate_raw_key(raw_key: str) -> str:
     ):
         return ADMIN_USER_ID
 
-    user = authenticate_api_key(raw_key)
+    user = await authenticate_api_key(raw_key)
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -111,7 +111,7 @@ def _authenticate_raw_key(raw_key: str) -> str:
     return user.id
 
 
-def verify_api_key(
+async def verify_api_key(
     header_key: str | None = Security(api_key_header),
     api_key: str | None = None,
 ) -> str:
@@ -119,12 +119,12 @@ def verify_api_key(
     resolved_header = header_key if isinstance(header_key, str) else None
     resolved_key = api_key if isinstance(api_key, str) else resolved_header
 
-    user_id = _authenticate_raw_key(resolved_key or "")
+    user_id = await _authenticate_raw_key(resolved_key or "")
     _check_general_rate_limit(user_id)
     return user_id
 
 
-def verify_stream_access(
+async def verify_stream_access(
     run_id: str = Path(...),
     token: str | None = Query(None),
     header_key: str | None = Security(api_key_header),
@@ -138,7 +138,7 @@ def verify_stream_access(
     caller_user_id: str | None = None
 
     if resolved_header:
-        caller_user_id = _authenticate_raw_key(resolved_header)
+        caller_user_id = await _authenticate_raw_key(resolved_header)
         _check_general_rate_limit(caller_user_id)
     elif token:
         caller_user_id = verify_stream_token(run_id, token)
@@ -155,9 +155,15 @@ def verify_stream_access(
 
     # Verify run existence and ownership (404 for non-existent or other user's run)
     state = redis_store.get_run_state(run_id)
+    owner_id = state.get("owner_id") if state else None
     if not state:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Research run '{run_id}' not found.")
-    if not is_admin_user(caller_user_id) and state.get("owner_id") != caller_user_id:
+        from app.db.run_repo import get_run
+
+        db_run = await get_run(run_id)
+        if db_run is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Research run '{run_id}' not found.")
+        owner_id = db_run.owner_id
+    if not is_admin_user(caller_user_id) and owner_id != caller_user_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Research run '{run_id}' not found.")
 
     return caller_user_id
@@ -244,11 +250,11 @@ def _today_utc() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%d")
 
 
-def check_and_increment_user_quotas(user_id: str) -> None:
+async def check_and_increment_user_quotas(user_id: str) -> None:
     """Enforces per-user daily run count and daily USD spending cap. Fails closed (503) on Redis error."""
     if is_admin_user(user_id):
         return
-    daily_run_limit, daily_usd_cap = get_user_quotas(user_id)
+    daily_run_limit, daily_usd_cap = await get_user_quotas(user_id)
     today = _today_utc()
     runs_key = f"research:quota:runs:{user_id}:{today}"
     usd_key = f"research:quota:usd:{user_id}:{today}"

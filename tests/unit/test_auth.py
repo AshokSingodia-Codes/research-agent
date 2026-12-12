@@ -22,28 +22,30 @@ def test_research_rate_limiter_blocks_excessive_submissions():
     assert "rate limit exceeded" in exc_info.value.detail.lower()
 
 
-def test_api_key_auth_verification():
+@pytest.mark.asyncio
+async def test_api_key_auth_verification():
     """Validates that verify_api_key authenticates against hashed DB keys and returns user_id (never raw key)."""
     raw_key = "secret-test-key-xyz-per-user"
-    create_user_with_api_key(user_id="usr_alice", raw_key=raw_key)
+    await create_user_with_api_key(user_id="usr_alice", raw_key=raw_key)
 
     # Missing key raises 401
     with pytest.raises(HTTPException) as exc_info:
-        verify_api_key(api_key="")
+        await verify_api_key(api_key="")
     assert exc_info.value.status_code == 401
 
     # Invalid key raises 403
     with pytest.raises(HTTPException) as exc_info:
-        verify_api_key(api_key="wrong-key")
+        await verify_api_key(api_key="wrong-key")
     assert exc_info.value.status_code == 403
 
     # Valid key returns user_id, never the raw key
-    caller = verify_api_key(api_key=raw_key)
+    caller = await verify_api_key(api_key=raw_key)
     assert caller == "usr_alice"
     assert caller != raw_key
 
 
-def test_stream_token_lifecycle_and_single_use(monkeypatch):
+@pytest.mark.asyncio
+async def test_stream_token_lifecycle_and_single_use(monkeypatch):
     """Validates that stream tokens are run-scoped, owner-scoped, time-bounded, and single-use."""
     from app.api.auth import create_stream_token, verify_stream_access, verify_stream_token
 
@@ -69,18 +71,18 @@ def test_stream_token_lifecycle_and_single_use(monkeypatch):
 
     # 5. verify_stream_access allows valid fresh token for owner
     fresh_token = create_stream_token(run_id, owner_id="test_user", ttl_seconds=60)
-    caller = verify_stream_access(run_id=run_id, token=fresh_token, header_key=None)
+    caller = await verify_stream_access(run_id=run_id, token=fresh_token, header_key=None)
     assert caller == "test_user"
 
     # 6. verify_stream_access returns 404 if token owner does not own the run
     other_token = create_stream_token(run_id, owner_id="other_user", ttl_seconds=60)
     with pytest.raises(HTTPException) as exc:
-        verify_stream_access(run_id=run_id, token=other_token, header_key=None)
+        await verify_stream_access(run_id=run_id, token=other_token, header_key=None)
     assert exc.value.status_code == 404
 
     # 7. verify_stream_access rejects when no token and no header provided
     with pytest.raises(HTTPException) as exc:
-        verify_stream_access(run_id=run_id, token=None, header_key=None)
+        await verify_stream_access(run_id=run_id, token=None, header_key=None)
     assert exc.value.status_code == 401
 
 

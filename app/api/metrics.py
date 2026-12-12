@@ -26,7 +26,7 @@ async def readiness_check(response: Response) -> dict[str, Any]:
     except Exception:
         redis_ok = False
 
-    db_ok = db_healthcheck()
+    db_ok = await db_healthcheck()
 
     if not (redis_ok and db_ok):
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE

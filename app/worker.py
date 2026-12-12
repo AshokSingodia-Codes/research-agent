@@ -162,6 +162,12 @@ class ResearchStreamWorker:
             client.xadd(self.dlq_stream, dlq_data)
             client.incr("research:metrics:dlq_total")
             redis_store.save_run_state(run_id, {"status": RunStatus.FAILED, "error": error_msg})
+            try:
+                from app.db.run_repo import upsert_run
+
+                await upsert_run(run_id=run_id, status=RunStatus.FAILED, error=error_msg)
+            except Exception:
+                pass
             client.xack(self.stream, self.group, entry_id)
             client.xdel(self.stream, entry_id)
         except Exception as e:
@@ -179,13 +185,14 @@ class ResearchStreamWorker:
             self.stream_adapter.ack_job(self.stream, self.group, entry_id)
             return True
 
-        # Check delivery count: after 3 deliveries, move to DLQ
+        # Check delivery count: after max_delivery_attempts deliveries, move to DLQ
+        max_attempts = settings.worker_max_delivery_attempts
         deliveries = self._get_delivery_count(entry_id)
-        if deliveries > 3:
+        if deliveries > max_attempts:
             await self._move_to_dlq(
                 entry_id=entry_id,
                 run_id=run_id,
-                error_msg=f"Exceeded maximum delivery attempts ({deliveries} > 3)",
+                error_msg=f"Exceeded maximum delivery attempts ({deliveries} > {max_attempts})",
                 payload=payload,
             )
             return False
@@ -424,12 +431,30 @@ class ResearchStreamWorker:
 
             saved_state = redis_store.get_run_state(run_id) or {}
             record_user_usd_usage(saved_state.get("owner_id"), float(final_state.get("total_usd_cost", 0.0)))
-            # Store traces
+            # Store traces & persist durable run + report + traces to SQL DB
+            trace_dicts = []
             for trace in final_state.get("trace_log", []):
-                if hasattr(trace, "model_dump"):
-                    redis_store.append_trace_step(run_id, trace.model_dump())
-                elif isinstance(trace, dict):
-                    redis_store.append_trace_step(run_id, trace)
+                t_dict = trace.model_dump() if hasattr(trace, "model_dump") else (trace if isinstance(trace, dict) else None)
+                if t_dict is not None:
+                    redis_store.append_trace_step(run_id, t_dict)
+                    trace_dicts.append(t_dict)
+
+            try:
+                from app.db.run_repo import append_trace, save_report, upsert_run
+
+                await upsert_run(
+                    run_id=run_id,
+                    status=final_status,
+                    total_tokens=final_state.get("total_tokens", 0),
+                    total_cost_usd=final_state.get("total_usd_cost", 0.0),
+                    partial=final_state.get("partial", False),
+                    degradation_reason=final_state.get("degradation_reason"),
+                )
+                await save_report(run_id, validated_report_json)
+                for t_dict in trace_dicts:
+                    await append_trace(run_id, t_dict)
+            except Exception as db_exc:
+                logger.warning(f"Failed to persist completed run {run_id} to SQL DB: {db_exc}")
 
             event_broker.publish_event(
                 run_id,
@@ -589,14 +614,66 @@ class ResearchStreamWorker:
             logger.info(f"Worker {self.consumer_name} stopped cleanly.")
 
 
+    def inspect_dlq(self, count: int = 50) -> list[dict[str, Any]]:
+        """Returns entries currently in the Dead Letter Queue stream."""
+        raw = self.client.xrange(self.dlq_stream, "-", "+", count=count)
+        entries: list[dict[str, Any]] = []
+        for entry_id, fields in raw:
+            decoded_id = entry_id.decode("utf-8") if isinstance(entry_id, bytes) else entry_id
+            decoded_fields = {
+                (k.decode("utf-8") if isinstance(k, bytes) else k): (
+                    v.decode("utf-8") if isinstance(v, bytes) else v
+                )
+                for k, v in fields.items()
+            }
+            entries.append({"entry_id": decoded_id, **decoded_fields})
+        return entries
+
+    def requeue_dlq(self, entry_id: str | None = None) -> int:
+        """
+        Requeues one DLQ entry (by entry_id) or all DLQ entries back onto the main job stream.
+        Returns the number of requeued entries.
+        """
+        entries = self.inspect_dlq(count=500)
+        requeued = 0
+        for item in entries:
+            eid = item["entry_id"]
+            if entry_id is not None and eid != entry_id:
+                continue
+            raw_payload = item.get("payload", "{}")
+            try:
+                payload = json.loads(raw_payload) if isinstance(raw_payload, str) else dict(raw_payload)
+            except Exception:
+                payload = {"run_id": item.get("run_id", "")}
+            if not payload.get("run_id"):
+                continue
+            self.client.xadd(self.stream, payload)
+            self.client.xdel(self.dlq_stream, eid)
+            requeued += 1
+        return requeued
+
     async def run_cli(self) -> None:
         """CLI runner entrypoint with logging configuration."""
         logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+        from app.db.session import init_db
+
+        await init_db()
         logger.info(f"Starting Multi-Agent Research Worker (PID: {os.getpid()})...")
         await self.run_loop()
 
 
 if __name__ == "__main__":
+    if len(sys.argv) >= 3 and sys.argv[1] == "dlq":
+        subcmd = sys.argv[2]
+        w = ResearchStreamWorker()
+        if subcmd == "inspect":
+            print(json.dumps(w.inspect_dlq(), indent=2))
+            sys.exit(0)
+        elif subcmd == "requeue":
+            target_id = sys.argv[3] if len(sys.argv) > 3 else None
+            count = w.requeue_dlq(entry_id=target_id)
+            print(f"Requeued {count} DLQ entries.")
+            sys.exit(0)
     consumer_arg = sys.argv[1] if len(sys.argv) > 1 else None
     worker_instance = ResearchStreamWorker(consumer_name=consumer_arg)
     asyncio.run(worker_instance.run_cli())

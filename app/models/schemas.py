@@ -229,3 +229,49 @@ class ResearchStatusResponse(BaseModel):
     error: str | None = None
     partial: bool = False
     degradation_reason: str | None = None
+
+
+class ResearchSummaryItem(BaseModel):
+    run_id: str
+    question: str = ""
+    status: str
+    total_tokens: int = 0
+    total_cost_usd: float = 0.0
+    created_at: str | None = None
+    completed_at: str | None = None
+
+
+class ResearchListResponse(BaseModel):
+    items: list[ResearchSummaryItem] = Field(default_factory=list)
+    total: int = 0
+    limit: int = 20
+    offset: int = 0
+
+
+class TraceResponse(BaseModel):
+    run_id: str
+    total_steps: int = 0
+    total_tokens: int = 0
+    total_cost_usd: float = 0.0
+    total_latency_ms: float = 0.0
+    steps: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class StreamTokenResponse(BaseModel):
+    run_id: str
+    token: str
+    expires_in: int
+
+
+class DeleteRunResponse(BaseModel):
+    status: str
+    run_id: str
+
+
+class ActionResponse(BaseModel):
+    status: str
+    message: str
+
+
+class ErrorResponse(BaseModel):
+    detail: str

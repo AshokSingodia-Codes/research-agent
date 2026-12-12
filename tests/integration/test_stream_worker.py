@@ -194,11 +194,16 @@ async def test_in_process_crash_simulation_reclaim_and_resume():
     reclaimed = await consumer_b.reclaim_idle_jobs(min_idle_ms=0)
     assert reclaimed == 1
 
-    # Give async task time to execute to completion
-    for _ in range(50):
+    # Give async task time to execute to completion and ACK
+    for _ in range(100):
         await asyncio.sleep(0.05)
         state = redis_store.get_run_state(run_id)
-        if state and state.get("status") in (RunStatus.COMPLETED, RunStatus.NEEDS_REVIEW, "completed", "needs_review"):
+        pending_now = adapter.get_pending_summary("research:jobs", "research-workers").get("pending", 0)
+        if (
+            state
+            and state.get("status") in (RunStatus.COMPLETED, RunStatus.NEEDS_REVIEW, "completed", "needs_review")
+            and pending_now == 0
+        ):
             break
 
     # Run completes
@@ -267,16 +272,15 @@ async def test_approve_after_pause_enqueues_exactly_one_resume_job():
     transport = ASGITransport(app=app)
     headers = {"X-API-Key": settings.api_key}
 
-    # Post with require_approval=True (disable BackgroundWorker so ResearchStreamWorker owns execution)
-    with patch("app.api.routes.worker.start_research_task"):
-        async with AsyncClient(transport=transport, base_url="http://test") as client:
-            post_resp = await client.post(
-                "/research",
-                json={"question": "Human Approval Synthesis Test", "require_approval": True},
-                headers=headers,
-            )
-            assert post_resp.status_code == 202
-            run_id = post_resp.json()["run_id"]
+    # Post with require_approval=True (ResearchStreamWorker is the sole executor)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        post_resp = await client.post(
+            "/research",
+            json={"question": "Human Approval Synthesis Test", "require_approval": True},
+            headers=headers,
+        )
+        assert post_resp.status_code == 202
+        run_id = post_resp.json()["run_id"]
 
     worker = ResearchStreamWorker(consumer_name="test-worker-approval")
     jobs = adapter.read_job("research:jobs", "research-workers", "test-worker-approval", count=1, block=500)

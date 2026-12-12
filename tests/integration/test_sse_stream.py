@@ -96,7 +96,7 @@ async def test_sse_stream_token_acquisition_and_streaming(monkeypatch):
     from app.db.auth_repo import create_user_with_api_key
 
     test_key = "sec-test-key-32chars-for-test!!"
-    create_user_with_api_key(user_id="test_sse_user", raw_key=test_key)
+    await create_user_with_api_key(user_id="test_sse_user", raw_key=test_key)
     monkeypatch.setattr(settings, "stream_token_secret", "secret-stream-token-xyz-32chars-min!")
 
     transport = ASGITransport(app=app)

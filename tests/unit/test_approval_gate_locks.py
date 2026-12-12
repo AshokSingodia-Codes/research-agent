@@ -4,11 +4,12 @@ from unittest.mock import patch
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app.api.routes import _resume_approved_workflow
 from app.config import settings
 from app.main import app
 from app.models.enums import RunStatus
 from app.persistence.redis_store import redis_store
+from app.persistence.stream_adapter import RedisStreamAdapter
+from app.worker import ResearchStreamWorker
 
 
 @pytest.mark.unit
@@ -76,15 +77,23 @@ async def test_double_approve_starts_exactly_one_resume():
 @pytest.mark.asyncio
 @pytest.mark.unit
 async def test_resume_while_another_holder_owns_lock_fails_typed():
-    """Validates that resume waits/fails typed when another holder owns the lock, never stealing it."""
+    """Validates that ResearchStreamWorker refuses to steal a lock held by another worker."""
     run_id = f"test_run_lock_held_{uuid.uuid4().hex[:6]}"
+    adapter = RedisStreamAdapter()
+    adapter.create_group("research:jobs", "research-workers")
+    adapter.publish_job("research:jobs", {"run_id": run_id, "type": "resume"})
+    jobs = adapter.read_job("research:jobs", "research-workers", "worker-2", count=1, block=500)
+    assert len(jobs) == 1
+    entry_id, payload = jobs[0]
+
     # External worker holds lock with foreign token
     foreign_token = redis_store.acquire_lock(run_id, timeout_seconds=30.0)
     assert foreign_token is not None
 
-    with patch("app.api.routes.build_research_graph") as mock_build_graph:
-        # Calling resume should fail to acquire lock and exit without executing the graph
-        await _resume_approved_workflow(run_id)
+    worker = ResearchStreamWorker(consumer_name="worker-2")
+    with patch("app.worker.build_research_graph") as mock_build_graph:
+        processed = await worker.process_job(entry_id, payload)
+        assert processed is False
         mock_build_graph.assert_not_called()
 
     # Verify foreign token is still the legitimate owner of the lock

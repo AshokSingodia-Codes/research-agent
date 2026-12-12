@@ -27,10 +27,18 @@ def test_chaos_subprocess_sigkill_and_resumption():
     clean_run_id = f"baseline_run_{int(time.time())}"
     chaos_run_id = f"chaos_run_{int(time.time())}"
 
+    if settings.use_fake_redis:
+        from tests.chaos.fake_redis_bridge import CHAOS_SNAPSHOT_FILE, load_chaos_fake_redis
+
+        CHAOS_SNAPSHOT_FILE.unlink(missing_ok=True)
+        load_chaos_fake_redis(redis_store.get_client())
+
     # 1. Run baseline run to completion
     cmd_baseline = [sys.executable, "tests/chaos/chaos_worker_runner.py", clean_run_id, topic, "0.0"]
     res_base = subprocess.run(cmd_baseline, capture_output=True, text=True, timeout=15)
     assert "SUCCESS:" in res_base.stdout, f"Baseline run failed: {res_base.stderr}"
+    if settings.use_fake_redis:
+        load_chaos_fake_redis(redis_store.get_client())
     baseline_report_json = redis_store.get_final_report(clean_run_id)
     assert baseline_report_json is not None
 
@@ -45,6 +53,8 @@ def test_chaos_subprocess_sigkill_and_resumption():
     # Wait until planner node completes and checkpoints into Redis, then immediately kill
     killed = False
     for _ in range(100):
+        if settings.use_fake_redis:
+            load_chaos_fake_redis(redis_store.get_client())
         cp = checkpointer.get_tuple({"configurable": {"thread_id": chaos_run_id}})
         if cp and "plan" in cp.checkpoint.get("channel_values", {}):
             proc.kill()
@@ -70,7 +80,7 @@ def test_chaos_subprocess_sigkill_and_resumption():
     assert "SUCCESS:" in proc_resume.stdout, f"Resumed worker failed: {proc_resume.stderr}"
 
     if settings.use_fake_redis:
-        redis_store.load_from_disk(force=True)
+        load_chaos_fake_redis(redis_store.get_client())
 
     chaos_calls = [c.decode("utf-8") if isinstance(c, bytes) else c for c in client.lrange(f"chaos:raw_calls:{chaos_run_id}", 0, -1)]
     baseline_searches = [s.decode("utf-8") if isinstance(s, bytes) else s for s in client.lrange(f"chaos:raw_searches:{clean_run_id}", 0, -1)]

@@ -33,7 +33,6 @@ class EventBroker:
         # Store in Redis historical log
         history_key = f"research:events:{run_id}"
         client.rpush(history_key, json.dumps(event_obj, default=str))
-        redis_store.sync_to_disk()
 
         # Push to live in-memory queues
         queues = self._subscribers.get(run_id, [])

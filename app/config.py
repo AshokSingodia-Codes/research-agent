@@ -27,10 +27,12 @@ class Settings(BaseSettings):
     cors_origins: list[str] = ["http://localhost:8000", "http://127.0.0.1:8000"]
 
     # Database & Quotas
-    database_url: str = "sqlite:///./research_agent.db"
+    database_url: str = "sqlite+aiosqlite:///./research_agent.db"
     daily_run_limit: int = 50
     daily_usd_cap: float = 10.0
     max_request_body_bytes: int = 65536
+    run_retention_days: int = 30
+    worker_max_delivery_attempts: int = 3
 
     @field_validator("cors_origins", mode="before")
     @classmethod

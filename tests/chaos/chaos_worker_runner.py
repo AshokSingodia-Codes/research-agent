@@ -9,9 +9,19 @@ from app.llm.client import llm_client
 from app.llm.fake_provider import FakeProvider
 from app.persistence.checkpointer import RedisCheckpointSaver
 from app.persistence.redis_store import redis_store
+from tests.chaos.fake_redis_bridge import load_chaos_fake_redis, sync_chaos_fake_redis
 
 
 def run_worker_process(run_id: str, topic: str, delay_per_step: float = 0.5):
+    from app.config import settings
+
+    settings.env = "development"
+    settings.mock_llm = "true"
+    settings.mock_search = "true"
+    settings.checkpoint_hmac_key = "test-checkpoint-hmac-key-32-chars!!"
+    if settings.use_fake_redis:
+        redis_store.set_client(load_chaos_fake_redis())
+
     # Configure deterministic fake LLM with slight delay
     fake = FakeProvider()
     fake.artificial_delay_s = delay_per_step
@@ -21,13 +31,15 @@ def run_worker_process(run_id: str, topic: str, delay_per_step: float = 0.5):
     client = redis_store.get_client()
 
     client.rpush(f"chaos:proc_events:{run_id}", f"start:{os.getpid()}")
-    redis_store.sync_to_disk(force=True)
+    if settings.use_fake_redis:
+        sync_chaos_fake_redis(client)
 
     def recorded_generate(messages, output_schema, **kwargs):
         last_content = messages[-1].get("content", "")[:30] if messages else ""
         call_id = f"{output_schema.__name__}:{last_content}"
         client.rpush(f"chaos:raw_calls:{run_id}", call_id)
-        redis_store.sync_to_disk(force=True)
+        if settings.use_fake_redis:
+            sync_chaos_fake_redis(client)
         return orig_generate(messages, output_schema, **kwargs)
 
     fake.generate_structured = recorded_generate
@@ -38,12 +50,22 @@ def run_worker_process(run_id: str, topic: str, delay_per_step: float = 0.5):
 
     def recorded_search(query, sub_question_id, **kwargs):
         client.rpush(f"chaos:raw_searches:{run_id}", f"{sub_question_id}:{query[:30]}")
-        redis_store.sync_to_disk(force=True)
+        if settings.use_fake_redis:
+            sync_chaos_fake_redis(client)
         return orig_search(query, sub_question_id, **kwargs)
 
     search_module.search_and_extract = recorded_search
 
     checkpointer = RedisCheckpointSaver()
+    orig_put = checkpointer.put
+
+    def synced_put(config, checkpoint, metadata, new_versions):
+        res = orig_put(config, checkpoint, metadata, new_versions)
+        if settings.use_fake_redis:
+            sync_chaos_fake_redis(client)
+        return res
+
+    checkpointer.put = synced_put
     graph = build_research_graph(checkpointer=checkpointer)
     config = {"configurable": {"thread_id": run_id}}
 
@@ -76,6 +98,8 @@ def run_worker_process(run_id: str, topic: str, delay_per_step: float = 0.5):
                     sub_q = input_data.get("sub_question_id", "")
                 call_key = f"{agent}:{sub_q}" if sub_q else agent
                 client.rpush(f"chaos:calls:{run_id}", call_key)
+            if settings.use_fake_redis:
+                sync_chaos_fake_redis(client)
             print(f"SUCCESS:{run_id}", flush=True)
     except Exception as e:
         print(f"ERROR:{e}", flush=True)

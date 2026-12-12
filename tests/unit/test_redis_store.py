@@ -1,6 +1,6 @@
 from types import SimpleNamespace
-from unittest.mock import patch
 
+import fakeredis
 import pytest
 
 from app.models.enums import RunStatus
@@ -8,68 +8,44 @@ from app.persistence.redis_store import RedisStore
 
 
 @pytest.mark.unit
-def test_redis_store_debounced_disk_sync(tmp_path):
-    """
-    Validates that rapid save_run_state calls debounce disk writes,
-    writing at most 2 times across 10 rapid calls, and that flush() forces an immediate write.
-    """
+def test_redis_store_state_and_running_index():
+    """Validates save_run_state, owner_id preservation, and running_runs index updates."""
     store = RedisStore()
-    test_db_file = tmp_path / "test_fake_redis.json"
+    store.set_client(fakeredis.FakeRedis(decode_responses=True))
+    run_id = "run_state_index_test"
 
-    with patch("app.persistence.redis_store.FAKEDB_FILE", test_db_file):
-        # Initial state
-        store.write_count = 0
-        store._last_sync_time = 0.0
-        store._sync_debounce_seconds = 1.0
+    store.save_run_state(run_id, {"owner_id": "usr_1", "status": RunStatus.PLANNING})
+    assert run_id in store.list_running_runs()
 
-        # Rapid 10 calls
-        for i in range(10):
-            store.save_run_state(
-                f"run_debounce_{i}",
-                {"status": RunStatus.PLANNING, "progress_percentage": float(i * 10)},
-            )
-
-        # Due to debounce window (1s) and instantaneous loop execution,
-        # at most 2 writes should have occurred (first write + at most 1 debounced)
-        assert store.write_count <= 2
-        initial_write_count = store.write_count
-
-        # Force flush
-        store.flush()
-        assert store.write_count == initial_write_count + 1
-        assert test_db_file.exists()
+    # Subsequent update preserves owner_id and removes from running_runs on completion
+    store.save_run_state(run_id, {"status": RunStatus.COMPLETED})
+    state = store.get_run_state(run_id)
+    assert state["owner_id"] == "usr_1"
+    assert run_id not in store.list_running_runs()
 
 
 @pytest.mark.unit
-def test_redis_store_serialization_and_load_from_disk(tmp_path):
-    """Validates saving strings, sets, and lists to disk and restoring them."""
+def test_redis_store_trace_dedup_and_delete():
+    """Validates trace step deduplication by step_id and full run deletion."""
     store = RedisStore()
-    test_db_file = tmp_path / "test_db_persist.json"
+    store.set_client(fakeredis.FakeRedis(decode_responses=True))
+    run_id = "run_trace_del_test"
 
-    with patch("app.persistence.redis_store.FAKEDB_FILE", test_db_file):
-        client = store.get_client()
-        client.set("key_str", "hello_world")
-        client.sadd("key_set", "item1", "item2")
-        client.delete("key_list")
-        client.rpush("key_list", "a", "b", "c")
+    store.save_run_state(run_id, {"owner_id": "usr_1", "status": RunStatus.COMPLETED})
+    store.append_trace_step(run_id, {"step_id": "s1", "agent": "planner"})
+    store.append_trace_step(run_id, {"step_id": "s1", "agent": "planner"})
+    assert len(store.get_trace_steps(run_id)) == 1
 
-        store.sync_to_disk(force=True)
-        assert test_db_file.exists()
-
-        # Create fresh store and load from snapshot
-        fresh_store = RedisStore()
-        fresh_client = fresh_store.get_client()
-        fresh_store.load_from_disk()
-
-        assert fresh_client.get("key_str") == "hello_world"
-        assert set(fresh_client.smembers("key_set")) == {"item1", "item2"}
-        assert fresh_client.lrange("key_list", 0, -1) == ["a", "b", "c"]
+    assert store.delete_run(run_id) is True
+    assert store.get_run_state(run_id) is None
+    assert store.get_trace_steps(run_id) == []
 
 
 @pytest.mark.unit
 def test_redis_store_get_run_status():
     """Validates get_run_status parsing and progress calculation."""
     store = RedisStore()
+    store.set_client(fakeredis.FakeRedis(decode_responses=True))
     run_id = "run_status_calc_test"
 
     # State with completed subquestions
@@ -104,6 +80,7 @@ def test_redis_store_get_run_status():
 def test_redis_store_locks():
     """Validates distributed lock acquisition, renewal, and release."""
     store = RedisStore()
+    store.set_client(fakeredis.FakeRedis(decode_responses=True))
     lock_id = "test_resource_lock"
 
     assert bool(store.acquire_lock(lock_id, timeout_seconds=10.0)) is True

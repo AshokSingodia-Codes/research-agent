@@ -108,10 +108,11 @@ def test_rate_limiters_fail_closed_on_redis_error():
         assert exc2.value.status_code == 503
 
 
+@pytest.mark.asyncio
 @pytest.mark.unit
-def test_per_user_daily_run_and_usd_quotas():
+async def test_per_user_daily_run_and_usd_quotas():
     """Enforces daily run count and daily USD spending cap per user."""
-    create_user_with_api_key(
+    await create_user_with_api_key(
         user_id="quota_user",
         raw_key="quota-user-raw-key-123",
         daily_run_limit=2,
@@ -119,16 +120,16 @@ def test_per_user_daily_run_and_usd_quotas():
     )
 
     # First 2 runs allowed
-    check_and_increment_user_quotas("quota_user")
-    check_and_increment_user_quotas("quota_user")
+    await check_and_increment_user_quotas("quota_user")
+    await check_and_increment_user_quotas("quota_user")
 
     # 3rd run blocked by daily run count
     with pytest.raises(HTTPException) as exc_runs:
-        check_and_increment_user_quotas("quota_user")
+        await check_and_increment_user_quotas("quota_user")
     assert exc_runs.value.status_code == 429
 
     # New user hitting USD cap
-    create_user_with_api_key(
+    await create_user_with_api_key(
         user_id="usd_user",
         raw_key="usd-user-raw-key-123",
         daily_run_limit=10,
@@ -136,7 +137,7 @@ def test_per_user_daily_run_and_usd_quotas():
     )
     record_user_usd_usage("usd_user", 0.30)
     with pytest.raises(HTTPException) as exc_usd:
-        check_and_increment_user_quotas("usd_user")
+        await check_and_increment_user_quotas("usd_user")
     assert exc_usd.value.status_code == 429
 
 
