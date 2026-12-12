@@ -28,6 +28,9 @@ def validate_production_security() -> None:
     if settings.use_fake_redis:
         raise RuntimeError("CRITICAL: USE_FAKE_REDIS must be false in production.")
 
+    if not settings.database_url:
+        raise RuntimeError("CRITICAL: DATABASE_URL must be configured in production.")
+
     if not settings.redis_url:
         raise RuntimeError("CRITICAL: REDIS_URL must be configured in production.")
 

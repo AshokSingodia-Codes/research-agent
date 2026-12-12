@@ -24,3 +24,7 @@ When `ENV=production`, startup fails immediately if:
 - `API_KEY_PEPPER` is `< 16` characters
 - `CORS_ORIGINS` contains `*`
 Rate limiters and quota checks fail closed with HTTP `503` if Redis is unavailable.
+
+## 5. Known Limitations
+- **Runtime Citation Claim-Support Filter**: The runtime claim-support check in `app/services/citation_validator.py` uses lexical NLI token overlap as a fast, deterministic first-pass filter; replacing or augmenting it with a full NLI model or LLM-based verifier at runtime is a future improvement.
+

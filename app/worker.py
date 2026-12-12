@@ -684,18 +684,27 @@ class ResearchStreamWorker:
         await self.run_loop()
 
 
-if __name__ == "__main__":
-    if len(sys.argv) >= 3 and sys.argv[1] == "dlq":
-        subcmd = sys.argv[2]
+def run_dlq_cli(argv: list[str] | None = None) -> int:
+    """Handles `python -m app.worker dlq inspect|requeue [entry_id]` commands."""
+    args = argv if argv is not None else sys.argv[1:]
+    if len(args) >= 2 and args[0] == "dlq":
+        subcmd = args[1]
         w = ResearchStreamWorker()
         if subcmd == "inspect":
             print(json.dumps(w.inspect_dlq(), indent=2))
-            sys.exit(0)
-        elif subcmd == "requeue":
-            target_id = sys.argv[3] if len(sys.argv) > 3 else None
+            return 0
+        if subcmd == "requeue":
+            target_id = args[2] if len(args) > 2 else None
             count = w.requeue_dlq(entry_id=target_id)
             print(f"Requeued {count} DLQ entries.")
-            sys.exit(0)
+            return 0
+    return -1
+
+
+if __name__ == "__main__":
+    dlq_rc = run_dlq_cli(sys.argv[1:])
+    if dlq_rc >= 0:
+        sys.exit(dlq_rc)
     consumer_arg = sys.argv[1] if len(sys.argv) > 1 else None
     worker_instance = ResearchStreamWorker(consumer_name=consumer_arg)
     asyncio.run(worker_instance.run_cli())
