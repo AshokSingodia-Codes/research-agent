@@ -8,8 +8,9 @@
 | Formatting | `ruff format --check app` | `80 files already formatted` |
 | Type checking | `mypy app --ignore-missing-imports` | `Success: no issues found in 75 source files` |
 | Workflow schema | `check-jsonschema --builtin-schema vendor.github-workflows .github/workflows/ci.yml .github/workflows/deploy.yml .github/workflows/lock.yml` | `ok -- validation done` |
-| Unit & integration suite + coverage | `pytest -q --cov=app --cov-fail-under=80` | `220 passed, 3 skipped, 3 deselected` (**81.24% coverage**) |
+| Unit & integration suite + coverage | `pytest -q --cov=app --cov-fail-under=80` | `220 passed, 3 skipped, 3 deselected` (**81.33% coverage**) |
 | Chaos SIGKILL recovery | `pytest -m chaos --no-cov -q` | `1 passed, 225 deselected` |
+| GitHub Actions CI (Linux) | `ci.yml` on `production-hardening` ([Run #20](https://github.com/AshokSingodia-Codes/research-agent/actions/runs/48954138083)) | **ALL 4 JOBS GREEN**: `Lint & Format (ruff)`, `Typecheck (mypy)`, `Tests & Coverage Gate (>=80%)`, `Dependency, Secret & Container Scans` (`pip-audit`, `gitleaks`, `docker build`, import smoke test, `trivy`) |
 | Dependency vulnerability audit (runtime) | `pip-audit -r requirements/runtime.txt` | `No known vulnerabilities found` |
 | Hash-locked requirements compilation (Linux target) | `uv pip compile requirements/runtime.txt --python-platform x86_64-unknown-linux-gnu --python-version 3.12 --generate-hashes -o requirements/runtime.lock` (and `dev.lock`) | Resolved and generated `runtime.lock` and `dev.lock` |
 | Secret scan across commits | `git rev-list origin/main..HEAD \| ForEach-Object { git grep -n -E "gsk_\|sk-ant-\|AIza\|tvly-\|xai-\|postgres(ql)?://[^:]+:[^@]+@" $_ }` | Only synthetic test strings (`tests/unit/test_llm_client.py:35`, `tests/unit/test_step3_gaps.py:56-57`); zero real secrets |
@@ -21,7 +22,7 @@
 1. **Open the Pull Request**:
    Visit `https://github.com/AshokSingodia-Codes/research-agent/compare/main...production-hardening` and open the PR (`production-hardening` -> `main`).
 2. **Confirm All CI Jobs Green**:
-   Wait for all jobs in `.github/workflows/ci.yml` (`lint`, `typecheck`, `test`, `security` including `pip-audit` on `runtime.lock`, `gitleaks`, `docker build`, and `trivy`) to pass on the PR.
+   CI Run #20 (`https://github.com/AshokSingodia-Codes/research-agent/actions/runs/48954138083`) is already **green** across all 4 jobs (`lint`, `typecheck`, `test`, `security`). Confirm the PR status check is green before merging.
 3. **Configure Render Provider Keys & CORS**:
    In the Render Dashboard, set `GROQ_API_KEY`, `TAVILY_API_KEY` (and any optional fallback keys like `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENALEX_API_KEY`), and set `CORS_ORIGINS` as a JSON array with no `*` (e.g. `["https://research-agent-sooty-rho.vercel.app"]`) on `multiagent-research-api` and `multiagent-research-worker`.
 4. **Sync the Render Blueprint**:
