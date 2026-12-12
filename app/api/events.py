@@ -116,7 +116,7 @@ class EventBroker:
 
     def register_queue(self, run_id: str) -> asyncio.Queue:
         """Registers a queue for a run and returns it."""
-        q = asyncio.Queue()
+        q: asyncio.Queue[Any] = asyncio.Queue()
         if run_id not in self._subscribers:
             self._subscribers[run_id] = []
         self._subscribers[run_id].append(q)

@@ -103,16 +103,18 @@ def search_and_extract(
     if not raw_results:
         try:
             try:
-                from ddgs import DDGS
+                from ddgs import DDGS as _DDGS
             except ImportError:
-                from duckduckgo_search import DDGS
+                from duckduckgo_search import DDGS as _DDGS  # type: ignore[assignment]
 
-            ddgs = DDGS()
+            ddgs = _DDGS()
             ddg_hits = list(ddgs.text(query, max_results=max_results + 4))
-            
+
             # If 0 hits, try query relaxation (strip quotation marks, punctuation, and narrow sub-phrases)
             if not ddg_hits:
-                simplified_query = " ".join([w for w in query.replace('"', '').replace("'", "").split() if len(w) > 3][:6])
+                simplified_query = " ".join(
+                    [w for w in query.replace('"', "").replace("'", "").split() if len(w) > 3][:6]
+                )
                 if simplified_query and simplified_query != query:
                     logger.info(f"Relaxing search query from '{query}' to '{simplified_query}'")
                     ddg_hits = list(ddgs.text(simplified_query, max_results=max_results + 4))
@@ -131,48 +133,60 @@ def search_and_extract(
             logger.warning(f"DuckDuckGo search fallback encountered ({e}); falling back to mock search")
 
     # 3. Academic Paper Search (arXiv / OpenAlex / Semantic Scholar) if relevant or web search yields sparse results
-    if (
-        getattr(settings, "enable_academic_search", False)
-        and (len(raw_results) < max_results or any(term in query.lower() for term in ("arxiv", "paper", "algorithm", "protocol", "model", "neural", "benchmark", "dataset")))
+    if getattr(settings, "enable_academic_search", False) and (
+        len(raw_results) < max_results
+        or any(
+            term in query.lower()
+            for term in ("arxiv", "paper", "algorithm", "protocol", "model", "neural", "benchmark", "dataset")
+        )
     ):
         try:
             from app.tools.arxiv import search_arxiv
+
             ar_hits = search_arxiv(query, sub_question_id=sub_question_id, max_results=2, run_id=run_id)
             for ah in ar_hits:
-                raw_results.append({
-                    "url": ah.source_url,
-                    "title": ah.claim[:60],
-                    "content": ah.extracted_text or ah.snippet,
-                    "snippet": ah.snippet,
-                })
+                raw_results.append(
+                    {
+                        "url": ah.source_url,
+                        "title": ah.claim[:60],
+                        "content": ah.extracted_text or ah.snippet,
+                        "snippet": ah.snippet,
+                    }
+                )
         except Exception as e:
             logger.debug(f"arXiv search hook skipped: {e}")
 
         if len(raw_results) < max_results:
             try:
                 from app.tools.openalex import search_openalex
+
                 oa_hits = search_openalex(query, sub_question_id=sub_question_id, max_results=2, run_id=run_id)
                 for oh in oa_hits:
-                    raw_results.append({
-                        "url": oh.source_url,
-                        "title": oh.claim[:60],
-                        "content": oh.extracted_text or oh.snippet,
-                        "snippet": oh.snippet,
-                    })
+                    raw_results.append(
+                        {
+                            "url": oh.source_url,
+                            "title": oh.claim[:60],
+                            "content": oh.extracted_text or oh.snippet,
+                            "snippet": oh.snippet,
+                        }
+                    )
             except Exception as e:
                 logger.debug(f"OpenAlex search hook skipped: {e}")
 
         if len(raw_results) < max_results:
             try:
                 from app.tools.semantic_scholar import search_semantic_scholar
+
                 s2_hits = search_semantic_scholar(query, sub_question_id=sub_question_id, max_results=2, run_id=run_id)
                 for sh in s2_hits:
-                    raw_results.append({
-                        "url": sh.source_url,
-                        "title": sh.claim[:60],
-                        "content": sh.extracted_text or sh.snippet,
-                        "snippet": sh.snippet,
-                    })
+                    raw_results.append(
+                        {
+                            "url": sh.source_url,
+                            "title": sh.claim[:60],
+                            "content": sh.extracted_text or sh.snippet,
+                            "snippet": sh.snippet,
+                        }
+                    )
             except Exception as e:
                 logger.debug(f"Semantic Scholar search hook skipped: {e}")
 
@@ -214,6 +228,7 @@ def _process_raw_results(
         if run_id:
             try:
                 from app.persistence.redis_store import redis_store
+
                 client = redis_store.get_client()
                 if client and client.get(f"research:cancel:{run_id}"):
                     logger.info(f"Search fetch aborted early due to cancellation for {run_id}")

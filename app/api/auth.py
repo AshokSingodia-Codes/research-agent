@@ -97,9 +97,7 @@ async def _authenticate_raw_key(raw_key: str) -> str:
         )
 
     # Check optional ADMIN_API_KEY
-    if settings.admin_api_key and hmac.compare_digest(
-        raw_key.encode("utf-8"), settings.admin_api_key.encode("utf-8")
-    ):
+    if settings.admin_api_key and hmac.compare_digest(raw_key.encode("utf-8"), settings.admin_api_key.encode("utf-8")):
         return ADMIN_USER_ID
 
     user = await authenticate_api_key(raw_key)

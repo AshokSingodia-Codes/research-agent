@@ -1,4 +1,4 @@
-name: CI Multi-Agent Test Automation
+name: CI
 
 on:
   push:
@@ -7,10 +7,33 @@ on:
     branches: [ main, master ]
 
 jobs:
-  test:
-    name: Run Automated Tests & Coverage
+  lint:
+    name: Lint & Format (ruff)
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ruff
+      - run: ruff check app
+      - run: ruff format --check app
 
+  typecheck:
+    name: Typecheck (mypy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+      - run: pip install -r requirements/dev.txt
+      - run: mypy app --ignore-missing-imports
+
+  test:
+    name: Tests & Coverage Gate (>=80%)
+    runs-on: ubuntu-latest
     services:
       redis:
         image: redis:7.2-alpine
@@ -21,41 +44,56 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: "pip"
-
-      - name: Install Dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-
-      - name: Run Unit and Integration Tests (FakeRedis)
+      - run: pip install -r requirements/dev.txt
+      - name: Run Unit and Integration Tests with 80% Coverage Gate
         env:
           USE_FAKE_REDIS: "true"
           MOCK_LLM: "true"
           MOCK_SEARCH: "true"
-        run: |
-          pytest
-
-      - name: Run Real Redis, Chaos, and E2E Tests (Real Redis Service)
+        run: pytest --cov=app --cov-fail-under=80
+      - name: Run Chaos, E2E, and Real Redis Tests
         env:
           USE_FAKE_REDIS: "false"
           REDIS_URL: "redis://localhost:6379/0"
           MOCK_LLM: "true"
           MOCK_SEARCH: "true"
-        run: |
-          pytest -m "chaos or e2e or redis_real"
-
-      - name: Upload Test Coverage Artifact
-        uses: actions/upload-artifact@v4
+        run: pytest -m "chaos or e2e or redis_real" --no-cov
+      - uses: actions/upload-artifact@v4
         with:
           name: coverage-report
           path: coverage_html/
+
+  security:
+    name: Dependency, Secret & Container Scans
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: pip-audit
+        run: |
+          pip install pip-audit
+          pip-audit -r requirements/runtime.txt
+      - name: Gitleaks Secret Scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build Docker Image
+        run: docker build -t research-agent:ci .
+      - name: Trivy Container Scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: research-agent:ci
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH

@@ -27,7 +27,11 @@ services:
     environment:
       - REDIS_URL=redis://redis:6379/0
       - USE_FAKE_REDIS=false
-      - RUN_WORKER_INPROCESS=false
+      - DATABASE_URL=${DATABASE_URL:-sqlite+aiosqlite:///./research_agent.db}
+      - CHECKPOINT_HMAC_KEY=${CHECKPOINT_HMAC_KEY:-dev-checkpoint-hmac-key-32-chars-min!}
+      - STREAM_TOKEN_SECRET=${STREAM_TOKEN_SECRET:-dev-stream-token-secret-32-chars-min!}
+      - API_KEY_PEPPER=${API_KEY_PEPPER:-dev-api-key-pepper-16chars}
+      - METRICS_TOKEN=${METRICS_TOKEN:-dev-metrics-token}
     env_file:
       - .env
     depends_on:
@@ -44,6 +48,8 @@ services:
     environment:
       - REDIS_URL=redis://redis:6379/0
       - USE_FAKE_REDIS=false
+      - DATABASE_URL=${DATABASE_URL:-sqlite+aiosqlite:///./research_agent.db}
+      - CHECKPOINT_HMAC_KEY=${CHECKPOINT_HMAC_KEY:-dev-checkpoint-hmac-key-32-chars-min!}
     env_file:
       - .env
     depends_on:

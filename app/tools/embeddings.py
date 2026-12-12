@@ -77,4 +77,3 @@ def get_embedder(embedder_type: str = "hash") -> Embedder:
         except Exception:
             return HashingEmbedder()
     return HashingEmbedder()
-

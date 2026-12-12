@@ -39,12 +39,7 @@ def parse_openalex_work(
     year = r.get("publication_year") or ""
     abstract = reconstruct_abstract(r.get("abstract_inverted_index"))
     doi = r.get("doi") or ""
-    url = (
-        doi
-        or (r.get("primary_location") or {}).get("landing_page_url")
-        or r.get("id")
-        or "https://openalex.org"
-    )
+    url = doi or (r.get("primary_location") or {}).get("landing_page_url") or r.get("id") or "https://openalex.org"
     claim = f"{title} ({year}): {abstract[:200]}" if abstract else f"{title} ({year})"
     content_hash = hash_content(abstract or title)
 
@@ -73,7 +68,7 @@ def search_openalex(
     mailto: str | None = None,
 ) -> list[Finding]:
     """Searches OpenAlex Works API and converts works into Findings."""
-    clean_q = " ".join([w for w in re.sub(r'["\']', '', query).split() if len(w) > 2][:6])
+    clean_q = " ".join([w for w in re.sub(r'["\']', "", query).split() if len(w) > 2][:6])
     params: dict[str, Any] = {
         "search": clean_q,
         "per_page": max_results,

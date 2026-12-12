@@ -97,6 +97,7 @@ class ResearchStreamWorker:
 
     def _setup_signal_handlers(self) -> None:
         """Configures SIGINT and SIGTERM handlers to stop gracefully."""
+
         def handler(sig, frame):
             logger.info(f"Worker received signal {sig}; initiating graceful stop...")
             self.stop()
@@ -124,7 +125,9 @@ class ResearchStreamWorker:
                 if curr == owner_token:
                     client.expire(lock_key, int(settings.worker_visibility_timeout))
                 else:
-                    logger.warning(f"Heartbeat renewal failed for run {run_id}: lock owner mismatch ({curr} != {owner_token})")
+                    logger.warning(
+                        f"Heartbeat renewal failed for run {run_id}: lock owner mismatch ({curr} != {owner_token})"
+                    )
                     return False
 
                 if settings.use_fake_redis and self._fake_registered:
@@ -231,6 +234,9 @@ class ResearchStreamWorker:
 
         stop_hb = asyncio.Event()
         hb_task = asyncio.create_task(self._heartbeat_loop(run_id, owner_token, stop_hb))
+        from app.observability.logging import bind_log_context
+
+        bind_log_context(run_id=run_id, user_id=payload.get("owner_id"))
 
         job_type = payload.get("type", "initial")
         question = payload.get("question", "")
@@ -240,7 +246,8 @@ class ResearchStreamWorker:
         current_async_task = asyncio.current_task()
         if not hasattr(self, "_active_job_tasks"):
             self._active_job_tasks: dict[str, asyncio.Task] = {}
-        self._active_job_tasks[run_id] = current_async_task
+        if current_async_task is not None:
+            self._active_job_tasks[run_id] = current_async_task
 
         # Run a background cancellation watcher task
         cancel_watcher_stop = asyncio.Event()
@@ -253,7 +260,9 @@ class ResearchStreamWorker:
                 try:
                     c = redis_store.get_client()
                     if c and c.get(f"research:cancel:{run_id}"):
-                        logger.info(f"Cancellation detected by watcher for run {run_id}; interrupting in-flight execution.")
+                        logger.info(
+                            f"Cancellation detected by watcher for run {run_id}; interrupting in-flight execution."
+                        )
                         current_async_task.cancel()
                         break
                 except Exception:
@@ -293,12 +302,16 @@ class ResearchStreamWorker:
             client = self.client
             was_cancelled_by_user = bool(client.get(f"research:cancel:{run_id}"))
             if was_cancelled_by_user:
-                logger.info(f"Worker task for run {run_id} cleanly cancelled by user request; acknowledging job {entry_id}.")
+                logger.info(
+                    f"Worker task for run {run_id} cleanly cancelled by user request; acknowledging job {entry_id}."
+                )
                 redis_store.save_run_state(run_id, {"status": RunStatus.CANCELLED, "cancelled": True})
                 self.stream_adapter.ack_job(self.stream, self.group, entry_id)
                 return True
             else:
-                logger.info(f"Worker execution cancelled mid-flight for run {run_id}; leaving job UNACKED for recovery.")
+                logger.info(
+                    f"Worker execution cancelled mid-flight for run {run_id}; leaving job UNACKED for recovery."
+                )
                 raise
         except Exception as e:
             logger.exception(f"Unhandled exception processing job {entry_id} for run {run_id}: {e}")
@@ -336,8 +349,10 @@ class ResearchStreamWorker:
         """Executes initial research workflow from plan to completion or approval interrupt."""
         import time
 
+        from langchain_core.runnables import RunnableConfig
+
         graph = build_research_graph(checkpointer=checkpointer, interrupt_before_write=require_approval)
-        config = {"configurable": {"thread_id": run_id}}
+        config: RunnableConfig = {"configurable": {"thread_id": run_id}}
 
         existing = checkpointer.get_tuple(config)
         state_input = (
@@ -391,7 +406,11 @@ class ResearchStreamWorker:
 
         # Check if run was cancelled while graph was running
         client = self.client
-        if client.get(f"research:cancel:{run_id}") or final_state.get("cancelled") or final_state.get("status") in (RunStatus.CANCELLED, "cancelled"):
+        if (
+            client.get(f"research:cancel:{run_id}")
+            or final_state.get("cancelled")
+            or final_state.get("status") in (RunStatus.CANCELLED, "cancelled")
+        ):
             logger.info(f"Run {run_id} was cancelled; skipping final completed state persistence.")
             redis_store.save_run_state(run_id, {"status": RunStatus.CANCELLED, "cancelled": True})
             return
@@ -427,6 +446,9 @@ class ResearchStreamWorker:
                     "degradation_reason": final_state.get("degradation_reason"),
                 },
             )
+            from app.observability.metrics import RESEARCH_RUNS_TOTAL
+
+            RESEARCH_RUNS_TOTAL.labels(status=str(getattr(final_status, "value", final_status))).inc()
             from app.api.auth import record_user_usd_usage
 
             saved_state = redis_store.get_run_state(run_id) or {}
@@ -434,7 +456,9 @@ class ResearchStreamWorker:
             # Store traces & persist durable run + report + traces to SQL DB
             trace_dicts = []
             for trace in final_state.get("trace_log", []):
-                t_dict = trace.model_dump() if hasattr(trace, "model_dump") else (trace if isinstance(trace, dict) else None)
+                t_dict = (
+                    trace.model_dump() if hasattr(trace, "model_dump") else (trace if isinstance(trace, dict) else None)
+                )
                 if t_dict is not None:
                     redis_store.append_trace_step(run_id, t_dict)
                     trace_dicts.append(t_dict)
@@ -484,7 +508,6 @@ class ResearchStreamWorker:
                 elif isinstance(trace, dict):
                     redis_store.append_trace_step(run_id, trace)
 
-
     async def reclaim_idle_jobs(self, min_idle_ms: int | None = None) -> int:
         """
         Uses XAUTOCLAIM to reclaim abandoned pending jobs idle > visibility timeout.
@@ -505,6 +528,9 @@ class ResearchStreamWorker:
 
         reclaimed_count = 0
         if claimed:
+            from app.observability.metrics import WORKER_RECLAIMS_TOTAL
+
+            WORKER_RECLAIMS_TOTAL.inc(len(claimed))
             self.client.incrby("research:metrics:worker_reclaims_total", len(claimed))
             for entry_id, payload in claimed:
                 run_id = payload.get("run_id")
@@ -601,7 +627,6 @@ class ResearchStreamWorker:
                     t = asyncio.create_task(self.process_job(entry_id, payload))
                     active_tasks.add(t)
 
-
         finally:
             reclaim_task.cancel()
             try:
@@ -613,7 +638,6 @@ class ResearchStreamWorker:
             self.unregister_fake_worker()
             logger.info(f"Worker {self.consumer_name} stopped cleanly.")
 
-
     def inspect_dlq(self, count: int = 50) -> list[dict[str, Any]]:
         """Returns entries currently in the Dead Letter Queue stream."""
         raw = self.client.xrange(self.dlq_stream, "-", "+", count=count)
@@ -621,9 +645,7 @@ class ResearchStreamWorker:
         for entry_id, fields in raw:
             decoded_id = entry_id.decode("utf-8") if isinstance(entry_id, bytes) else entry_id
             decoded_fields = {
-                (k.decode("utf-8") if isinstance(k, bytes) else k): (
-                    v.decode("utf-8") if isinstance(v, bytes) else v
-                )
+                (k.decode("utf-8") if isinstance(k, bytes) else k): (v.decode("utf-8") if isinstance(v, bytes) else v)
                 for k, v in fields.items()
             }
             entries.append({"entry_id": decoded_id, **decoded_fields})

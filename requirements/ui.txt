@@ -1,0 +1,3 @@
+# Optional Streamlit UI dependencies (separate from API/Worker image)
+httpx>=0.28.0
+streamlit>=1.40.0

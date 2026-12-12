@@ -65,8 +65,8 @@ def search_arxiv(
     client: httpx.Client | None = None,
 ) -> list[Finding]:
     """Searches arXiv Atom API for technical and academic papers."""
-    clean_query = " ".join([w for w in re.sub(r'["\']', '', query).split() if len(w) > 2][:6])
-    params = {
+    clean_query = " ".join([w for w in re.sub(r'["\']', "", query).split() if len(w) > 2][:6])
+    params: dict[str, str | int] = {
         "search_query": f"all:{clean_query}",
         "start": 0,
         "max_results": max_results,

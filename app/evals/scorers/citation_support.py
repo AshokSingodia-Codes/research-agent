@@ -52,16 +52,17 @@ def score_citation_support(
     if isinstance(report, dict):
         citations_dict = report.get("citations", {})
     else:
-        citations_dict = {
-            k: (v.model_dump() if hasattr(v, "model_dump") else v)
-            for k, v in report.citations.items()
-        }
+        citations_dict = {k: (v.model_dump() if hasattr(v, "model_dump") else v) for k, v in report.citations.items()}
 
     findings_map = {}
     for f in verified_findings:
         fid = f.get("id") if isinstance(f, dict) else getattr(f, "id", None)
         url = f.get("source_url") if isinstance(f, dict) else getattr(f, "source_url", None)
-        ev = f.get("evidence") or f.get("claim") if isinstance(f, dict) else (getattr(f, "evidence", "") or getattr(f, "claim", ""))
+        ev = (
+            f.get("evidence") or f.get("claim")
+            if isinstance(f, dict)
+            else (getattr(f, "evidence", "") or getattr(f, "claim", ""))
+        )
         if fid:
             findings_map[fid] = ev
         if url:
@@ -88,12 +89,14 @@ def score_citation_support(
 
         if not evidence:
             unsupported_count += 1
-            evaluations.append({
-                "citation_key": cite_key,
-                "claim": claim,
-                "is_supported": False,
-                "reasoning": "No backing source evidence or finding found.",
-            })
+            evaluations.append(
+                {
+                    "citation_key": cite_key,
+                    "claim": claim,
+                    "is_supported": False,
+                    "reasoning": "No backing source evidence or finding found.",
+                }
+            )
             continue
 
         if mock or settings.is_mock_llm:
@@ -104,18 +107,20 @@ def score_citation_support(
                 supported_count += 1
             else:
                 unsupported_count += 1
-            evaluations.append({
-                "citation_key": cite_key,
-                "claim": claim,
-                "is_supported": is_supported,
-                "reasoning": f"Mock lexical NLI overlap: {overlap:.1%}",
-            })
+            evaluations.append(
+                {
+                    "citation_key": cite_key,
+                    "claim": claim,
+                    "is_supported": is_supported,
+                    "reasoning": f"Mock lexical NLI overlap: {overlap:.1%}",
+                }
+            )
         else:
             # Independent LLM Judge
             prompt = (
                 f"You are an impartial fact-checking judge evaluating source attribution accuracy.\n\n"
-                f"Claim: \"{claim}\"\n"
-                f"Source Evidence: \"{evidence}\"\n\n"
+                f'Claim: "{claim}"\n'
+                f'Source Evidence: "{evidence}"\n\n'
                 f"Does the source evidence factually and directly support the claim?"
             )
             messages = [
@@ -134,22 +139,26 @@ def score_citation_support(
                     supported_count += 1
                 else:
                     unsupported_count += 1
-                evaluations.append({
-                    "citation_key": cite_key,
-                    "claim": claim,
-                    "is_supported": judgment.is_supported,
-                    "reasoning": judgment.reasoning,
-                    "judge_model": f"{judge_provider}:{judge_model}",
-                })
+                evaluations.append(
+                    {
+                        "citation_key": cite_key,
+                        "claim": claim,
+                        "is_supported": judgment.is_supported,
+                        "reasoning": judgment.reasoning,
+                        "judge_model": f"{judge_provider}:{judge_model}",
+                    }
+                )
             except Exception as e:
                 logger.warning(f"Judge evaluation failed for {cite_key}: {e}")
                 unsupported_count += 1
-                evaluations.append({
-                    "citation_key": cite_key,
-                    "claim": claim,
-                    "is_supported": False,
-                    "reasoning": f"Judge error: {e}",
-                })
+                evaluations.append(
+                    {
+                        "citation_key": cite_key,
+                        "claim": claim,
+                        "is_supported": False,
+                        "reasoning": f"Judge error: {e}",
+                    }
+                )
 
     support_ratio = (supported_count / total_evaluated) if total_evaluated > 0 else 0.0
 
@@ -162,4 +171,3 @@ def score_citation_support(
         "judge_model": judge_model,
         "evaluations": evaluations,
     }
-

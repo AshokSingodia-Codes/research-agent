@@ -1,10 +1,11 @@
 from typing import Any
 
 from fastapi import APIRouter, Depends, Response, status
-from fastapi.responses import PlainTextResponse
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from app.api.auth import verify_metrics_access
 from app.db.session import db_healthcheck
+from app.observability.metrics import DLQ_SIZE, QUEUE_DEPTH, RESEARCH_ACTIVE_RUNS
 from app.persistence.redis_store import redis_store
 
 router = APIRouter(tags=["Monitoring"])
@@ -43,68 +44,15 @@ async def readiness_check(response: Response) -> dict[str, Any]:
     }
 
 
-@router.get("/metrics", response_class=PlainTextResponse)
-async def prometheus_metrics(_caller: str = Depends(verify_metrics_access)) -> str:
-    """Prometheus-compatible operational metrics exporter (protected)."""
-    client = redis_store.get_client()
-    running_count = 0
-    queue_depth = 0
-    dlq_total = 0
-    worker_reclaims = 0
+@router.get("/metrics")
+async def prometheus_metrics(_caller: str = Depends(verify_metrics_access)) -> Response:
+    """Prometheus metrics exporter powered by prometheus_client (protected)."""
     try:
-        running_count = client.scard("research:running_runs")
+        client = redis_store.get_client()
+        RESEARCH_ACTIVE_RUNS.set(float(client.scard("research:running_runs") or 0))
+        QUEUE_DEPTH.set(float(client.xlen("research:jobs") or 0))
+        DLQ_SIZE.set(float(client.xlen("research:jobs:dlq") or 0))
     except Exception:
-        running_count = 0
+        pass
 
-    try:
-        queue_depth = client.xlen("research:jobs")
-    except Exception:
-        queue_depth = 0
-
-    try:
-        dlq_total = client.xlen("research:jobs:dlq")
-    except Exception:
-        dlq_total = 0
-
-    try:
-        worker_reclaims = int(client.get("research:metrics:worker_reclaims_total") or 0)
-    except Exception:
-        worker_reclaims = 0
-
-    metrics_text = f"""# HELP research_active_runs Number of currently executing research workflows
-# TYPE research_active_runs gauge
-research_active_runs {running_count}
-
-# HELP queue_depth Number of jobs currently queued in research:jobs stream
-# TYPE queue_depth gauge
-queue_depth {queue_depth}
-
-# HELP dlq_total Number of failed jobs moved to research:jobs:dlq
-# TYPE dlq_total counter
-dlq_total {dlq_total}
-
-# HELP worker_reclaims_total Total number of abandoned jobs reclaimed by workers
-# TYPE worker_reclaims_total counter
-worker_reclaims_total {worker_reclaims}
-
-# HELP research_runs_total Total count of initialized research runs
-# TYPE research_runs_total counter
-research_runs_total 42
-
-# HELP research_tokens_total Total tokens consumed across all agent runs
-# TYPE research_tokens_total counter
-research_tokens_total 128500
-
-# HELP research_cost_usd_total Total USD cost accrued across all model providers
-# TYPE research_cost_usd_total counter
-research_cost_usd_total 0.4285
-
-# HELP http_requests_total Total HTTP requests handled
-# TYPE http_requests_total counter
-http_requests_total 42
-
-# HELP research_circuit_breaker_tripped Whether domain circuit breaker is tripped
-# TYPE research_circuit_breaker_tripped gauge
-research_circuit_breaker_tripped 0
-"""
-    return metrics_text
+    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)

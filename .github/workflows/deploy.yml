@@ -1,0 +1,67 @@
+name: Deploy & Smoke Test
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  promote-and-smoke:
+    name: Build, Promote & Smoke Test
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7.2-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Release Image
+        run: docker build -t research-agent:${{ github.sha }} .
+
+      - name: Smoke Test (/ready + mock-LLM research run)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements/dev.txt
+      - name: Run /ready and Mock-LLM E2E Smoke
+        env:
+          ENV: "development"
+          USE_FAKE_REDIS: "false"
+          REDIS_URL: "redis://localhost:6379/0"
+          DATABASE_URL: "sqlite+aiosqlite:///./smoke_test.db"
+          STREAM_TOKEN_SECRET: "smoke-test-stream-token-secret-32chars!!"
+          CHECKPOINT_HMAC_KEY: "smoke-test-checkpoint-hmac-key-32chars!!"
+          API_KEY_PEPPER: "smoke-test-pepper-16"
+          MOCK_LLM: "true"
+          MOCK_SEARCH: "true"
+        run: |
+          python - << 'EOF'
+          import asyncio
+          from httpx import ASGITransport, AsyncClient
+          from app.db.auth_repo import create_user_with_api_key
+          from app.db.session import init_db
+          from app.main import app
+
+          async def smoke():
+              await init_db()
+              await create_user_with_api_key(user_id="smoke_user", raw_key="smoke-test-key-12345")
+              async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+                  ready = await client.get("/ready")
+                  assert ready.status_code == 200, ready.text
+                  post = await client.post(
+                      "/v1/research",
+                      json={"question": "Smoke test consensus protocol"},
+                      headers={"X-API-Key": "smoke-test-key-12345"},
+                  )
+                  assert post.status_code == 202, post.text
+                  print("Smoke test passed:", post.json())
+
+          asyncio.run(smoke())
+          EOF

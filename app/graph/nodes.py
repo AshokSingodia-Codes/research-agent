@@ -2,6 +2,7 @@ import asyncio
 import logging
 import threading
 import time
+from collections.abc import Mapping
 from typing import Any
 
 from langchain_core.runnables import RunnableLambda
@@ -21,7 +22,7 @@ from app.models.schemas import Finding, ResearchFindings, ReviewDecision, StepTr
 logger = logging.getLogger(__name__)
 
 
-def _get_or_create_guard(state: dict[str, Any]) -> BudgetGuard:
+def _get_or_create_guard(state: Mapping[str, Any]) -> BudgetGuard:
     """Instantiates a BudgetGuard populated with state expenditures."""
     guard = BudgetGuard(
         max_subquestions=settings.max_subquestions,
@@ -38,7 +39,7 @@ def _get_or_create_guard(state: dict[str, Any]) -> BudgetGuard:
     return guard
 
 
-def _check_cancellation(state: dict[str, Any]) -> bool:
+def _check_cancellation(state: Mapping[str, Any]) -> bool:
     """Checks whether the workflow has been cancelled via state or Redis flag."""
     if state.get("cancelled") or state.get("status") in (RunStatus.CANCELLED, "cancelled"):
         return True
@@ -59,11 +60,16 @@ def _persist_traces(run_id: str, traces: list[Any]) -> None:
     if not run_id or run_id == "run_default":
         return
     try:
+        from app.observability.metrics import NODE_LATENCY
         from app.persistence.redis_store import redis_store
 
         for t in traces:
             if t is not None:
                 redis_store.append_trace_step(run_id, t)
+                agent = getattr(t, "agent", None) or (t.get("agent") if isinstance(t, dict) else None)
+                latency_ms = getattr(t, "latency_ms", None) if not isinstance(t, dict) else t.get("latency_ms")
+                if agent and isinstance(latency_ms, (int, float)) and latency_ms > 0:
+                    NODE_LATENCY.labels(node=str(agent)).observe(float(latency_ms) / 1000.0)
     except Exception as exc:
         logger.debug("Incremental trace persistence skipped for %s: %s", run_id, exc)
 
@@ -236,8 +242,10 @@ def _execute_research_one_core(payload: dict[str, Any]) -> dict[str, Any]:
             "budget_summary": guard.get_summary(),
         }
     except Exception as e:
-        logger.warning(f"Researcher LLM step encountered exception for {sub_q.id}: {e}; falling back to extracted search findings.")
-        fallback_findings = search_res.findings if 'search_res' in locals() and search_res.findings else []
+        logger.warning(
+            f"Researcher LLM step encountered exception for {sub_q.id}: {e}; falling back to extracted search findings."
+        )
+        fallback_findings = search_res.findings if "search_res" in locals() and search_res.findings else []
         failed_trace = StepTrace(
             run_id=run_id,
             agent="researcher",
@@ -253,7 +261,13 @@ def _execute_research_one_core(payload: dict[str, Any]) -> dict[str, Any]:
             "findings_by_subquestion": {sub_q.id: fallback_findings},
             "trace_log": [failed_trace],
             "completed_branches": [branch_key] if branch_key else [],
-            "branch_findings": {sub_q.id: ResearchFindings(sub_question_id=sub_q.id, findings=fallback_findings, status=ToolStatus.OK if fallback_findings else ToolStatus.NO_RESULTS)},
+            "branch_findings": {
+                sub_q.id: ResearchFindings(
+                    sub_question_id=sub_q.id,
+                    findings=fallback_findings,
+                    status=ToolStatus.OK if fallback_findings else ToolStatus.NO_RESULTS,
+                )
+            },
         }
 
 
@@ -263,7 +277,9 @@ async def _async_research_one(payload: dict[str, Any]) -> dict[str, Any]:
         # Check if active LLM provider has async delay for concurrency tests
         active_provider = getattr(llm_client, "_override_provider", None)
         if active_provider:
-            delay = getattr(active_provider, "async_delay_s", 0.0) or getattr(active_provider, "artificial_delay_s", 0.0)
+            delay = getattr(active_provider, "async_delay_s", 0.0) or getattr(
+                active_provider, "artificial_delay_s", 0.0
+            )
             if delay > 0:
                 await asyncio.sleep(delay)
         return await asyncio.to_thread(_execute_research_one_core, payload)
@@ -411,7 +427,9 @@ def write_node(state: AgentState) -> dict[str, Any]:
 
     critique = state.get("critique")
     flagged = critique.unsupported_claims if critique and getattr(critique, "action", "") == "revise_draft" else None
-    missing = critique.missing_plan_coverage if critique and getattr(critique, "action", "") == "retrieve_more" else None
+    missing = (
+        critique.missing_plan_coverage if critique and getattr(critique, "action", "") == "retrieve_more" else None
+    )
     revision_count = state.get("revision_loops", 0)
     if critique and getattr(critique, "action", "") == "revise_draft":
         revision_count += 1
@@ -556,7 +574,12 @@ async def run_parallel_fanout(
     def _execute(sq: SubQuestion):
         with _lock:
             if guard.is_exhausted:
-                return [], ReviewDecision(sub_question_id=sq.id, action=ReviewAction.ABORT, reason="Budget exhausted"), [], True
+                return (
+                    [],
+                    ReviewDecision(sub_question_id=sq.id, action=ReviewAction.ABORT, reason="Budget exhausted"),
+                    [],
+                    True,
+                )
             try:
                 guard.check_before_call(estimated_tokens=500)
                 guard.record_search(sq.id)

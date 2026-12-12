@@ -126,6 +126,7 @@ def render_html(report: Report | dict[str, Any], run_id: str | None = None) -> s
     citations_html = ""
     if citations:
         cite_items = []
+
         # Sort citation keys numerically
         def _key_sorter(k: str) -> int:
             m = re.search(r"\d+", k)

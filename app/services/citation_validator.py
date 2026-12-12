@@ -105,9 +105,7 @@ def validate_citations(
     report.citation_coverage = coverage
 
     if coverage < resolved_threshold:
-        warnings.append(
-            f"Citation coverage {coverage:.2f} is below threshold {resolved_threshold:.2f}."
-        )
+        warnings.append(f"Citation coverage {coverage:.2f} is below threshold {resolved_threshold:.2f}.")
 
     report.warnings = warnings
     return report, coverage, warnings

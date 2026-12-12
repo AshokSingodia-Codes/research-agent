@@ -40,10 +40,7 @@ def score_plan_coverage(
         }
 
     # Aggregate all text from report sections
-    combined_report_text = " ".join(
-        f"{sec.get('title', '')} {sec.get('content', '')}".lower()
-        for sec in sections
-    )
+    combined_report_text = " ".join(f"{sec.get('title', '')} {sec.get('content', '')}".lower() for sec in sections)
 
     covered = 0
     uncovered = []

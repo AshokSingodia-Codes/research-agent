@@ -44,12 +44,18 @@ class ProviderCircuitBreaker:
     def record_success(self, provider_name: str) -> None:
         self._failures.pop(provider_name, None)
         self._opened_at.pop(provider_name, None)
+        from app.observability.metrics import CIRCUIT_BREAKER_STATE
+
+        CIRCUIT_BREAKER_STATE.labels(provider=provider_name).set(0.0)
 
     def record_failure(self, provider_name: str) -> None:
+        from app.observability.metrics import CIRCUIT_BREAKER_STATE
+
         count = self._failures.get(provider_name, 0) + 1
         self._failures[provider_name] = count
         if count >= self.failure_threshold:
             self._opened_at[provider_name] = time.time()
+            CIRCUIT_BREAKER_STATE.labels(provider=provider_name).set(1.0)
 
 
 class LLMClient:
@@ -232,6 +238,15 @@ class LLMClient:
 
                 if budget_guard is not None:
                     budget_guard.record_spend(tokens=response.total_tokens, usd_cost=response.cost_usd)
+
+                from app.observability.metrics import RESEARCH_COST_USD_TOTAL, RESEARCH_TOKENS_TOTAL
+
+                RESEARCH_TOKENS_TOTAL.labels(provider=current_provider.provider_name, model=current_model).inc(
+                    response.total_tokens
+                )
+                RESEARCH_COST_USD_TOTAL.labels(provider=current_provider.provider_name, model=current_model).inc(
+                    response.cost_usd
+                )
 
                 latency_ms = (time.time() - start_time) * 1000.0
                 trace = StepTrace(

@@ -53,7 +53,7 @@ class RedisStreamAdapter:
         Returns a normalized list of (entry_id, payload_dict).
         """
         raw = self.client.xreadgroup(group, consumer, {stream: ">"}, count=count, block=block)
-        results = []
+        results: list[tuple[str, dict[str, Any]]] = []
         if not raw:
             return results
 

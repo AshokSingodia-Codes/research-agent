@@ -54,7 +54,7 @@ class Settings(BaseSettings):
 
     # Global LLM Model Defaults
     groq_model: str = "llama-3.3-70b-versatile"
-    anthropic_model: str = "claude-3-5-sonnet-20241022"
+    anthropic_model: str = "claude-sonnet-4-20250514"
     gemini_model: str = "gemini-2.0-flash"
     openrouter_model: str = "meta-llama/llama-3.3-70b-instruct:free"
     grok_model: str = "grok-beta"
@@ -110,6 +110,9 @@ class Settings(BaseSettings):
     openalex_mailto: str = ""
     enable_academic_search: bool = True
     embedder: str = "hash"  # "hash" (deterministic offline/fast) or "bge"
+
+    # Observability
+    sentry_dsn: str = ""
 
     # Mock Overrides for Tests ("true", "false", "auto")
     mock_search: str = "auto"

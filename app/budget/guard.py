@@ -170,9 +170,7 @@ class BudgetGuard:
 
         if (self.current_usd_cost + incoming_cost) >= self.max_usd_cost:
             self.is_exhausted = True
-            self.exhaustion_reason = (
-                f"USD cost budget exceeded: ${self.current_usd_cost + incoming_cost:.4f} >= limit ${self.max_usd_cost:.2f}"
-            )
+            self.exhaustion_reason = f"USD cost budget exceeded: ${self.current_usd_cost + incoming_cost:.4f} >= limit ${self.max_usd_cost:.2f}"
             self.exhausted_budget_type = "cost"
             raise BudgetExceededError(self.exhaustion_reason, "cost")
 
@@ -190,9 +188,7 @@ class BudgetGuard:
             new_tokens = check_and_incr_redis(client, token_key, estimated_tokens, self.max_total_tokens)
             if new_tokens == -1:
                 self.is_exhausted = True
-                self.exhaustion_reason = (
-                    f"Token budget exceeded: reservation of {estimated_tokens} tokens would exceed limit {self.max_total_tokens}"
-                )
+                self.exhaustion_reason = f"Token budget exceeded: reservation of {estimated_tokens} tokens would exceed limit {self.max_total_tokens}"
                 self.exhausted_budget_type = "tokens"
                 raise BudgetExceededError(self.exhaustion_reason, "tokens")
             with self._sync_lock:
@@ -202,9 +198,7 @@ class BudgetGuard:
             with self._sync_lock:
                 if (self.current_tokens + estimated_tokens) >= self.max_total_tokens:
                     self.is_exhausted = True
-                    self.exhaustion_reason = (
-                        f"Token budget exceeded: {self.current_tokens + estimated_tokens} >= limit {self.max_total_tokens}"
-                    )
+                    self.exhaustion_reason = f"Token budget exceeded: {self.current_tokens + estimated_tokens} >= limit {self.max_total_tokens}"
                     self.exhausted_budget_type = "tokens"
                     raise BudgetExceededError(self.exhaustion_reason, "tokens")
                 self._reserved_tokens += estimated_tokens
@@ -265,11 +259,15 @@ class BudgetGuard:
                 self.current_usd_cost = round(self.current_usd_cost + usd_cost, 6)
                 if self.current_usd_cost >= self.max_usd_cost:
                     self.is_exhausted = True
-                    self.exhaustion_reason = f"USD cost limit exceeded: ${self.current_usd_cost:.4f} >= limit ${self.max_usd_cost:.2f}"
+                    self.exhaustion_reason = (
+                        f"USD cost limit exceeded: ${self.current_usd_cost:.4f} >= limit ${self.max_usd_cost:.2f}"
+                    )
                     self.exhausted_budget_type = "cost"
                 elif self.current_tokens >= self.max_total_tokens:
                     self.is_exhausted = True
-                    self.exhaustion_reason = f"Token budget exceeded: {self.current_tokens} >= limit {self.max_total_tokens}"
+                    self.exhaustion_reason = (
+                        f"Token budget exceeded: {self.current_tokens} >= limit {self.max_total_tokens}"
+                    )
                     self.exhausted_budget_type = "tokens"
 
     def release_reservation(self, reserved_tokens: int | None = None) -> None:

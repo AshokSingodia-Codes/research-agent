@@ -91,7 +91,9 @@ def run_evaluations(
         eval_id = item.get("id", f"eval_{idx}")
         category = item.get("category", "general")
         contra_expected = item.get("contradiction_expected", False)
-        print(f"[{idx}/{len(items)}] Evaluating: {eval_id} ({category}) - '{topic[:40]}...' (Mode: {'MOCK' if mock else 'REAL'})")
+        print(
+            f"[{idx}/{len(items)}] Evaluating: {eval_id} ({category}) - '{topic[:40]}...' (Mode: {'MOCK' if mock else 'REAL'})"
+        )
 
         # 1. Run Multi-Agent System
         t0 = time.time()
@@ -127,31 +129,37 @@ def run_evaluations(
         base_res = baseline_runner.run(topic, run_id=f"base_{run_id}")
         base_scores = {
             "citation": score_citations(base_res["report"], base_res["verified_findings"]),
-            "citation_support": score_citation_support(base_res["report"], base_res["verified_findings"], mock=mock, run_id=f"base_judge_{run_id}"),
+            "citation_support": score_citation_support(
+                base_res["report"], base_res["verified_findings"], mock=mock, run_id=f"base_judge_{run_id}"
+            ),
             "coverage": score_plan_coverage(None, base_res["report"]),
             "diversity": score_source_diversity(base_res["verified_findings"]),
-            "budget": score_budget_adherence(base_res["total_tokens"], base_res["total_usd_cost"], base_res["wall_clock_seconds"]),
+            "budget": score_budget_adherence(
+                base_res["total_tokens"], base_res["total_usd_cost"], base_res["wall_clock_seconds"]
+            ),
             "contradiction": score_contradiction_detection(base_res["report"], contra_expected),
         }
 
         run_cost = cost + base_res["total_usd_cost"]
         cumulative_usd_cost += run_cost
 
-        results.append({
-            "id": eval_id,
-            "category": category,
-            "topic": topic,
-            "agent": agent_scores,
-            "baseline": base_scores,
-            "metrics": {
-                "agent_tokens": tokens,
-                "agent_cost_usd": round(cost, 6),
-                "agent_latency_s": round(agent_latency, 2),
-                "baseline_tokens": base_res["total_tokens"],
-                "baseline_cost_usd": round(base_res["total_usd_cost"], 6),
-                "baseline_latency_s": round(base_res["wall_clock_seconds"], 2),
-            },
-        })
+        results.append(
+            {
+                "id": eval_id,
+                "category": category,
+                "topic": topic,
+                "agent": agent_scores,
+                "baseline": base_scores,
+                "metrics": {
+                    "agent_tokens": tokens,
+                    "agent_cost_usd": round(cost, 6),
+                    "agent_latency_s": round(agent_latency, 2),
+                    "baseline_tokens": base_res["total_tokens"],
+                    "baseline_cost_usd": round(base_res["total_usd_cost"], 6),
+                    "baseline_latency_s": round(base_res["wall_clock_seconds"], 2),
+                },
+            }
+        )
 
     # Compute Summary Aggregations
     summary = aggregate_benchmark_results(results)
@@ -237,39 +245,43 @@ def generate_markdown_report(summary: dict[str, Any], results: list[dict[str, An
 
     lines = []
     if mock:
-        lines.extend([
-            "# MOCK: pipeline smoke test, not a quality result",
-            "",
-            "> [!WARNING]",
-            "> MOCK: pipeline smoke test, not a quality result. Evaluated using mock providers and synthetic fixtures.",
-            "",
-        ])
+        lines.extend(
+            [
+                "# MOCK: pipeline smoke test, not a quality result",
+                "",
+                "> [!WARNING]",
+                "> MOCK: pipeline smoke test, not a quality result. Evaluated using mock providers and synthetic fixtures.",
+                "",
+            ]
+        )
 
-    lines.extend([
-        f"# Research-Agent Benchmark Evaluation Report {'(MOCK)' if mock else '(REAL)'}",
-        "",
-        "> [!NOTE]",
-        f"> Automated evaluation across {summary.get('total_evaluations', 0)} benchmark tasks spanning technical deep dives, adversarial edge cases, and contradiction detection.",
-        f"> Mode: **{'MOCK' if mock else 'REAL'}** | Cumulative Cost: **${summary.get('cumulative_usd_cost', 0.0):.4f}**",
-        "",
-        "## Summary Metrics & Statistical Lift vs. Naive Baseline",
-        "",
-        "| Evaluation Metric | Multi-Agent System | Naive Baseline | Absolute Lift |",
-        "| :--- | :---: | :---: | :---: |",
-        f"| **Citation Existence / Validity** | **{agent.get('mean_citation_validity', 0.0):.1%}** | {base.get('mean_citation_validity', 0.0):.1%} | **+{lift.get('citation_validity_lift', 0.0):.1%}** |",
-        f"| **Citation Factual Support (Judge)** | **{agent.get('mean_citation_support', 0.0):.1%}** | {base.get('mean_citation_support', 0.0):.1%} | **+{lift.get('citation_support_lift', 0.0):.1%}** |",
-        f"| **Plan-to-Report Coverage** | **{agent.get('mean_plan_coverage', 0.0):.1%}** | {base.get('mean_plan_coverage', 0.0):.1%} | **+{lift.get('plan_coverage_lift', 0.0):.1%}** |",
-        f"| **Domain Diversity Ratio** | **{agent.get('mean_domain_diversity', 0.0):.1%}** | {base.get('mean_domain_diversity', 0.0):.1%} | **+{agent.get('mean_domain_diversity', 0.0) - base.get('mean_domain_diversity', 0.0):.1%}** |",
-        f"| **Contradiction Detection Accuracy** | **{agent.get('contradiction_accuracy', 0.0):.1%}** | {base.get('contradiction_accuracy', 0.0):.1%} | **+{lift.get('contradiction_lift', 0.0):.1%}** |",
-        f"| **Budget & Cost Compliance** | **{agent.get('budget_compliance_ratio', 0.0):.1%}** | N/A | **Enforced in Code** |",
-        "",
-        "---",
-        "",
-        "## Per-Query Benchmark Breakdown",
-        "",
-        "| Task ID | Category | Topic | Citation Validity | Citation Support | Plan Coverage | Budget Compliant |",
-        "| :--- | :--- | :--- | :---: | :---: | :---: | :---: |",
-    ])
+    lines.extend(
+        [
+            f"# Research-Agent Benchmark Evaluation Report {'(MOCK)' if mock else '(REAL)'}",
+            "",
+            "> [!NOTE]",
+            f"> Automated evaluation across {summary.get('total_evaluations', 0)} benchmark tasks spanning technical deep dives, adversarial edge cases, and contradiction detection.",
+            f"> Mode: **{'MOCK' if mock else 'REAL'}** | Cumulative Cost: **${summary.get('cumulative_usd_cost', 0.0):.4f}**",
+            "",
+            "## Summary Metrics & Statistical Lift vs. Naive Baseline",
+            "",
+            "| Evaluation Metric | Multi-Agent System | Naive Baseline | Absolute Lift |",
+            "| :--- | :---: | :---: | :---: |",
+            f"| **Citation Existence / Validity** | **{agent.get('mean_citation_validity', 0.0):.1%}** | {base.get('mean_citation_validity', 0.0):.1%} | **+{lift.get('citation_validity_lift', 0.0):.1%}** |",
+            f"| **Citation Factual Support (Judge)** | **{agent.get('mean_citation_support', 0.0):.1%}** | {base.get('mean_citation_support', 0.0):.1%} | **+{lift.get('citation_support_lift', 0.0):.1%}** |",
+            f"| **Plan-to-Report Coverage** | **{agent.get('mean_plan_coverage', 0.0):.1%}** | {base.get('mean_plan_coverage', 0.0):.1%} | **+{lift.get('plan_coverage_lift', 0.0):.1%}** |",
+            f"| **Domain Diversity Ratio** | **{agent.get('mean_domain_diversity', 0.0):.1%}** | {base.get('mean_domain_diversity', 0.0):.1%} | **+{agent.get('mean_domain_diversity', 0.0) - base.get('mean_domain_diversity', 0.0):.1%}** |",
+            f"| **Contradiction Detection Accuracy** | **{agent.get('contradiction_accuracy', 0.0):.1%}** | {base.get('contradiction_accuracy', 0.0):.1%} | **+{lift.get('contradiction_lift', 0.0):.1%}** |",
+            f"| **Budget & Cost Compliance** | **{agent.get('budget_compliance_ratio', 0.0):.1%}** | N/A | **Enforced in Code** |",
+            "",
+            "---",
+            "",
+            "## Per-Query Benchmark Breakdown",
+            "",
+            "| Task ID | Category | Topic | Citation Validity | Citation Support | Plan Coverage | Budget Compliant |",
+            "| :--- | :--- | :--- | :---: | :---: | :---: | :---: |",
+        ]
+    )
 
     for r in results:
         eid = r["id"]
@@ -290,12 +302,18 @@ def main():
     subparsers = parser.add_subparsers(dest="command")
 
     run_parser = subparsers.add_parser("run", help="Run benchmark suite")
-    run_parser.add_argument("--dataset", type=str, default="app/evals/datasets/core.jsonl", help="Path to jsonl dataset")
+    run_parser.add_argument(
+        "--dataset", type=str, default="app/evals/datasets/core.jsonl", help="Path to jsonl dataset"
+    )
     run_parser.add_argument("--output", type=str, default="docs", help="Directory to save report artifacts")
-    run_parser.add_argument("--real", action="store_true", default=False, help="Run with real LLM and search APIs (defaults to mock)")
+    run_parser.add_argument(
+        "--real", action="store_true", default=False, help="Run with real LLM and search APIs (defaults to mock)"
+    )
     run_parser.add_argument("--mock", action="store_true", default=None, help="Force mock mode")
     run_parser.add_argument("--limit", type=int, default=None, help="Sample limit")
-    run_parser.add_argument("--cost-cap", type=float, default=2.00, help="Hard USD cost cap to abort execution (default $2.00)")
+    run_parser.add_argument(
+        "--cost-cap", type=float, default=2.00, help="Hard USD cost cap to abort execution (default $2.00)"
+    )
     run_parser.add_argument("--topic", type=str, default=None, help="Filter to a specific topic or eval_id")
 
     args = parser.parse_args()

@@ -76,4 +76,3 @@ def chunk_document_text(
         )
         for i, p in enumerate(valid_pieces, 1)
     ]
-

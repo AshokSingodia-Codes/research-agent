@@ -136,9 +136,7 @@ def write_report(
         alias_to_finding[str(idx)] = f
         wrapped_excerpt = wrap_untrusted_block(f.snippet, label=alias)
         findings_context += (
-            f"[{alias}] Source: {f.domain} ({f.source_url})\n"
-            f"Claim: {f.claim}\n"
-            f"Excerpt:\n{wrapped_excerpt}\n\n"
+            f"[{alias}] Source: {f.domain} ({f.source_url})\nClaim: {f.claim}\nExcerpt:\n{wrapped_excerpt}\n\n"
         )
 
     conflicts_context = ""

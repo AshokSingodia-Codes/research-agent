@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 
 import httpcore
 import httpx
+from httpcore._backends.sync import SyncBackend
 
 from app.models.enums import ToolStatus
 
@@ -80,7 +81,7 @@ def is_safe_url(url: str) -> tuple[bool, str]:
 
 def _is_disallowed_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     """Checks whether an IP address is internal, loopback, private, link-local, or cloud metadata."""
-    if getattr(ip, "ipv4_mapped", None):
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         return _is_disallowed_ip(ip.ipv4_mapped)
     return bool(
         ip.is_private
@@ -93,7 +94,7 @@ def _is_disallowed_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool
     )
 
 
-class SSRFSafeBackend(httpcore._backends.sync.SyncBackend):
+class SSRFSafeBackend(SyncBackend):
     """Custom network backend validating connected peer IP at connect time to prevent DNS rebinding."""
 
     def connect_tcp(
@@ -266,20 +267,22 @@ def extract_full_page(
         # Enforce 2 MB max response limit
         content_bytes = _extract_response_bytes(resp)
 
-        is_pdf = (isinstance(content_type, str) and "application/pdf" in content_type.lower()) or url.lower().endswith(".pdf")
+        is_pdf = (isinstance(content_type, str) and "application/pdf" in content_type.lower()) or url.lower().endswith(
+            ".pdf"
+        )
         if is_pdf:
             try:
-                extracted = _extract_pdf_text(content_bytes)
+                pdf_text = _extract_pdf_text(content_bytes)
             except Exception as e:
                 logger.warning(f"PDF extraction failure for {url}: {e}")
                 return "", ToolStatus.PARSE_ERROR
-            if not extracted:
+            if not pdf_text:
                 return "", ToolStatus.PARSE_ERROR
-            extracted = sanitize_untrusted_text(extracted)
+            pdf_text = sanitize_untrusted_text(pdf_text)
             char_limit = token_cap * 4
-            if len(extracted) > char_limit:
-                extracted = extracted[:char_limit] + "\n...[truncated to token cap]"
-            return extracted, ToolStatus.OK
+            if len(pdf_text) > char_limit:
+                pdf_text = pdf_text[:char_limit] + "\n...[truncated to token cap]"
+            return pdf_text, ToolStatus.OK
 
         encoding = getattr(resp, "encoding", None) or "utf-8"
         html_content = content_bytes.decode(encoding, errors="replace")
@@ -299,6 +302,7 @@ def extract_full_page(
         return "", ToolStatus.PAYWALLED
 
     # Extract clean readable text with trafilatura
+    extracted: str | None = None
     try:
         import trafilatura
 

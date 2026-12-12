@@ -120,4 +120,3 @@ def search_semantic_scholar(
     except Exception as e:
         logger.warning(f"Semantic Scholar search failed: {e}")
         return []
-

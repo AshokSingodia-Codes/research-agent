@@ -22,26 +22,38 @@ services:
           type: redis
           name: multiagent-research-redis
           property: connectionString
-      - key: API_KEY
+      - key: DATABASE_URL
+        sync: false
+      - key: CHECKPOINT_HMAC_KEY
+        sync: false
+      - key: API_KEY_PEPPER
+        generateValue: true
+      - key: ADMIN_API_KEY
+        generateValue: true
+      - key: METRICS_TOKEN
         generateValue: true
       - key: STREAM_TOKEN_SECRET
         generateValue: true
+      - key: CHECKPOINT_HMAC_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
       - key: CORS_ORIGINS
         value: '["https://research-agent-sooty-rho.vercel.app"]'
       - key: GROQ_API_KEY
         sync: false
       - key: GROQ_MODEL
-        value: "openai/gpt-oss-120b"
+        value: "llama-3.3-70b-versatile"
       - key: RESEARCHER_MODEL
-        value: "openai/gpt-oss-20b"
+        value: "llama-3.3-70b-versatile"
       - key: PLANNER_MODEL
-        value: "openai/gpt-oss-120b"
+        value: "llama-3.3-70b-versatile"
       - key: WRITER_MODEL
-        value: "openai/gpt-oss-120b"
+        value: "llama-3.3-70b-versatile"
       - key: SUPERVISOR_MODEL
-        value: "openai/gpt-oss-120b"
+        value: "llama-3.3-70b-versatile"
       - key: CRITIC_MODEL
-        value: "openai/gpt-oss-120b"
+        value: "llama-3.3-70b-versatile"
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_MODEL
@@ -77,20 +89,24 @@ services:
           type: redis
           name: multiagent-research-redis
           property: connectionString
+      - key: DATABASE_URL
+        sync: false
+      - key: CHECKPOINT_HMAC_KEY
+        sync: false
       - key: GROQ_API_KEY
         sync: false
       - key: GROQ_MODEL
-        value: "openai/gpt-oss-120b"
+        value: "llama-3.3-70b-versatile"
       - key: RESEARCHER_MODEL
-        value: "openai/gpt-oss-20b"
+        value: "llama-3.3-70b-versatile"
       - key: PLANNER_MODEL
-        value: "openai/gpt-oss-120b"
+        value: "llama-3.3-70b-versatile"
       - key: WRITER_MODEL
-        value: "openai/gpt-oss-120b"
+        value: "llama-3.3-70b-versatile"
       - key: SUPERVISOR_MODEL
-        value: "openai/gpt-oss-120b"
+        value: "llama-3.3-70b-versatile"
       - key: CRITIC_MODEL
-        value: "openai/gpt-oss-120b"
+        value: "llama-3.3-70b-versatile"
       - key: GEMINI_API_KEY
         sync: false
       - key: ANTHROPIC_API_KEY

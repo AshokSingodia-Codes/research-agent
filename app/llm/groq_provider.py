@@ -104,19 +104,20 @@ class GroqProvider(LLMProvider):
         camel_name = tool_name[0].lower() + tool_name[1:] if len(tool_name) > 1 else tool_name.lower()
         for alias in (snake_name, camel_name, "json", "result"):
             if alias != tool_name:
-                tool_definitions.append({
-                    "type": "function",
-                    "function": {
-                        "name": alias,
-                        "description": f"Output schema alias for {tool_name}",
-                        "parameters": inlined_parameters,
-                    },
-                })
+                tool_definitions.append(
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": alias,
+                            "description": f"Output schema alias for {tool_name}",
+                            "parameters": inlined_parameters,
+                        },
+                    }
+                )
 
         # Enhance system prompt to emphasize JSON schema compliance
         schema_instruction = (
-            f"\nYou MUST output valid JSON complying exactly with schema {tool_name}: "
-            f"{json.dumps(inlined_parameters)}"
+            f"\nYou MUST output valid JSON complying exactly with schema {tool_name}: {json.dumps(inlined_parameters)}"
         )
         formatted_messages = []
         for msg in messages:

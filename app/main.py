@@ -1,3 +1,5 @@
+import time
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlparse
@@ -11,6 +13,9 @@ from app.api.metrics import router as metrics_router
 from app.api.routes import router as research_router
 from app.config import settings
 from app.db.session import init_db
+from app.observability.logging import bind_log_context, clear_log_context, configure_logging
+from app.observability.metrics import HTTP_REQUEST_LATENCY, HTTP_REQUESTS_TOTAL
+from app.observability.tracing import init_observability
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -46,6 +51,9 @@ def validate_production_security() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    configure_logging()
+    init_observability()
+
     # Production security validation (fail closed)
     validate_production_security()
 
@@ -65,7 +73,11 @@ app = FastAPI(
 
 @app.middleware("http")
 async def security_headers_and_body_limit_middleware(request: Request, call_next) -> Response:
-    """Enforces max request body size and attaches defensive HTTP security headers."""
+    """Enforces max request body size, records Prometheus HTTP metrics, binds request_id, and attaches security headers."""
+    req_id = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
+    bind_log_context(request_id=req_id)
+    start_ts = time.perf_counter()
+
     max_bytes = settings.max_request_body_bytes
     content_length = request.headers.get("content-length")
     if content_length is not None:
@@ -89,7 +101,18 @@ async def security_headers_and_body_limit_middleware(request: Request, call_next
                 content={"detail": f"Request body exceeds maximum allowed size of {max_bytes} bytes."},
             )
 
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    finally:
+        clear_log_context()
+
+    elapsed = time.perf_counter() - start_ts
+    route_obj = request.scope.get("route")
+    route_label = getattr(route_obj, "path", request.url.path)
+    HTTP_REQUESTS_TOTAL.labels(method=request.method, route=route_label, status_code=str(response.status_code)).inc()
+    HTTP_REQUEST_LATENCY.labels(method=request.method, route=route_label).observe(elapsed)
+
+    response.headers["X-Request-ID"] = req_id
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["X-Frame-Options"] = "DENY"

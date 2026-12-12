@@ -4,7 +4,9 @@ from typing import Any
 from app.models.schemas import Finding, Report
 
 
-def score_citations(report: Report | dict[str, Any], verified_findings: list[Finding] | list[dict[str, Any]]) -> dict[str, Any]:
+def score_citations(
+    report: Report | dict[str, Any], verified_findings: list[Finding] | list[dict[str, Any]]
+) -> dict[str, Any]:
     """
     Evaluates report citation provenance:
     - citation_validity_ratio: fraction of inline citations that point to an existing finding
@@ -17,10 +19,7 @@ def score_citations(report: Report | dict[str, Any], verified_findings: list[Fin
         citations_dict = report.get("citations", {})
     else:
         sections = [s.model_dump() if hasattr(s, "model_dump") else s for s in report.sections]
-        citations_dict = {
-            k: (v.model_dump() if hasattr(v, "model_dump") else v)
-            for k, v in report.citations.items()
-        }
+        citations_dict = {k: (v.model_dump() if hasattr(v, "model_dump") else v) for k, v in report.citations.items()}
 
     finding_ids = set()
     finding_urls = set()

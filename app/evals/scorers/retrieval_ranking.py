@@ -106,10 +106,7 @@ def ndcg_at_k(must_cite: Sequence[Mapping[str, Any]], ranked: Sequence[Any], k: 
     if not must_cite or k <= 0 or not ranked:
         return None
     top = ranked[:k]
-    dcg = sum(
-        (1.0 if any(match_paper(m, p) for m in must_cite) else 0.0) / math.log2(i + 2)
-        for i, p in enumerate(top)
-    )
+    dcg = sum((1.0 if any(match_paper(m, p) for m in must_cite) else 0.0) / math.log2(i + 2) for i, p in enumerate(top))
     ideal_count = min(len(must_cite), k)
     idcg = sum(1.0 / math.log2(i + 2) for i in range(ideal_count))
     if idcg <= 0.0:
@@ -283,4 +280,3 @@ def judged_aspect_coverage(
     evaluable = [v for v in per_aspect.values() if v is not None]
     macro = round(sum(evaluable) / len(evaluable), 4) if evaluable else None
     return {"judged_aspect_coverage": macro, "aspect_coverage": per_aspect}
-

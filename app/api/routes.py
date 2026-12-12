@@ -387,7 +387,7 @@ async def approve_research_run(
     state = await _get_owned_run_state(run_id, caller_id)
 
     curr_status = state.get("status")
-    if hasattr(curr_status, "value"):
+    if curr_status is not None and hasattr(curr_status, "value"):
         curr_status = curr_status.value
 
     if curr_status in (RunStatus.RUNNING.value, "running", RunStatus.COMPLETED.value, "completed"):
@@ -426,7 +426,7 @@ async def reject_research_run(
     """Human approval gate: Rejects synthesis and marks the run cancelled."""
     state = await _get_owned_run_state(run_id, caller_id)
     curr_status = state.get("status")
-    if hasattr(curr_status, "value"):
+    if curr_status is not None and hasattr(curr_status, "value"):
         curr_status = curr_status.value
 
     transitioned = redis_store.transition_run_status(
@@ -458,7 +458,7 @@ async def cancel_research_run(
     state = await _get_owned_run_state(run_id, caller_id)
 
     curr_status = state.get("status")
-    if hasattr(curr_status, "value"):
+    if curr_status is not None and hasattr(curr_status, "value"):
         curr_status = curr_status.value
 
     terminal_statuses = (

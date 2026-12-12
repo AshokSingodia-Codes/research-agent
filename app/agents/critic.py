@@ -48,11 +48,7 @@ def remove_unsupported_sentences(report: Report, unsupported_claims: list[str]) 
     if not unsupported_claims:
         return report
 
-    norm_unsupported = {
-        re.sub(r"\s+", " ", c).strip().lower()
-        for c in unsupported_claims
-        if len(c.strip()) > 10
-    }
+    norm_unsupported = {re.sub(r"\s+", " ", c).strip().lower() for c in unsupported_claims if len(c.strip()) > 10}
     if not norm_unsupported:
         return report
 

@@ -134,12 +134,7 @@ class OpenAICompatibleProvider(LLMProvider):
                 err_str = str(e).lower()
                 status_code = getattr(e, "status_code", None)
 
-                if (
-                    "rate limit" in err_str
-                    or "429" in err_str
-                    or status_code == 429
-                    or "tokens per minute" in err_str
-                ):
+                if "rate limit" in err_str or "429" in err_str or status_code == 429 or "tokens per minute" in err_str:
                     if attempt < max_retries - 1:
                         sleep_time = (backoff_base * (2**attempt)) + random.uniform(0.1, 0.5)
                         logger.warning(

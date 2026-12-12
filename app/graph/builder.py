@@ -33,7 +33,7 @@ def build_research_graph(
     # Register nodes
     graph.add_node("plan", plan_node)
     graph.add_node("dispatch", dispatch_node)
-    graph.add_node("research_one", research_one_node)
+    graph.add_node("research_one", research_one_node)  # type: ignore[type-var]
     graph.add_node("review_all", review_all_node)
     graph.add_node("write", write_node)
     graph.add_node("critic", critic_node)

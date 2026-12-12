@@ -1,5 +1,5 @@
-# Multi-stage production Dockerfile for research-agent
-FROM python:3.12-slim AS builder
+# Multi-stage production Dockerfile for research-agent (API & Worker)
+FROM python:3.12-slim@sha256:9e01bf1ae5db7649a236da7be1e94ffbbbdd7a93f867dd0d8d5720d9e1f89fab AS builder
 
 WORKDIR /build
 
@@ -11,17 +11,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
+COPY requirements/runtime.txt requirements/runtime.txt
+RUN pip install --no-cache-dir --prefix=/install -r requirements/runtime.txt
 
-# Final runtime image
-FROM python:3.12-slim AS runner
+# Final runtime image (read-only rootfs friendly: writable /tmp)
+FROM python:3.12-slim@sha256:9e01bf1ae5db7649a236da7be1e94ffbbbdd7a93f867dd0d8d5720d9e1f89fab AS runner
 
 WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app
+    PYTHONPATH=/app \
+    HOME=/tmp \
+    UVICORN_WORKERS=1
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
@@ -37,7 +39,7 @@ USER appuser
 
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD curl -f http://localhost:8000/health || exit 1
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers ${UVICORN_WORKERS:-1}"]
