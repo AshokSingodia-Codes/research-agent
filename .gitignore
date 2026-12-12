@@ -46,6 +46,7 @@ htmlcov/
 # Redis dumps
 dump.rdb
 .fake_redis.json
+.chaos_fake_redis*
 coverage_html/
 .ruff_cache/
 scratch/
