@@ -92,11 +92,11 @@ jobs:
         run: docker run --rm --entrypoint python research-agent:ci -c "import fastapi, uvicorn, redis, sqlalchemy, alembic, asyncpg; print('Imports OK')"
       - name: Debug SBOM & setuptools source
         run: |
-          docker run --rm --entrypoint sh research-agent:ci -c 'find / -xdev \( -iname "*sbom*" -o -iname "*.cdx.json" -o -iname "*.spdx*" -o -iname "*.bom.json" -o -iname "*setuptools*" \) -not -path "/proc/*" 2>/dev/null || true'
-          git ls-files | grep -iE "sbom|cdx|spdx|bom\.json" || echo "No tracked SBOM files"
-          grep -iE "^(setuptools|wheel)" requirements/runtime.lock || echo "not in lock"
+          FIND_OUT=$(docker run --rm --entrypoint sh research-agent:ci -c 'find / -xdev \( -iname "*sbom*" -o -iname "*.cdx.json" -o -iname "*.spdx*" -o -iname "*.bom.json" -o -iname "*setuptools*" \) -not -path "/proc/*" 2>/dev/null || true' | head -50 | tr '\n' ';')
+          echo "::notice title=debug-find::${FIND_OUT:0:900}"
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image --format json --severity HIGH,CRITICAL --ignore-unfixed research-agent:ci > trivy.json || true
-          python -c "import json; d=json.load(open('trivy.json')); [print(r.get('Target'), '|', r.get('Class'), '|', r.get('Type'), '|', [(v.get('PkgName'), v.get('InstalledVersion'), v.get('PkgPath')) for v in r.get('Vulnerabilities', [])]) for r in d.get('Results', []) if r.get('Vulnerabilities')]"
+          TRIVY_OUT=$(python -c "import json; d=json.load(open('trivy.json')); print('; '.join([f\"{r.get('Target')}|{r.get('Class')}|{r.get('Type')}|\" + str([(v.get('PkgName'), v.get('InstalledVersion'), v.get('PkgPath')) for v in r.get('Vulnerabilities', [])]) for r in d.get('Results', []) if r.get('Vulnerabilities')]))")
+          echo "::notice title=debug-trivy::${TRIVY_OUT:0:900}"
       - name: Trivy Container Scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
