@@ -1,11 +1,20 @@
-version: '3.8'
+x-common-env: &common-env
+  ENV: ${ENV:-development}
+  REDIS_URL: redis://redis:6379/0
+  USE_FAKE_REDIS: "false"
+  DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://research:research@db:5432/research}
+  CHECKPOINT_HMAC_KEY: ${CHECKPOINT_HMAC_KEY:-dev-checkpoint-hmac-key-32-chars-min!}
+  STREAM_TOKEN_SECRET: ${STREAM_TOKEN_SECRET:-dev-stream-token-secret-32-chars-min!}
+  API_KEY_PEPPER: ${API_KEY_PEPPER:-dev-api-key-pepper-16chars}
+  METRICS_TOKEN: ${METRICS_TOKEN:-dev-metrics-token}
+  CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost:8000","http://localhost:8501"]}
 
 services:
   redis:
     image: redis:7.2-alpine
     container_name: research_agent_redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     restart: unless-stopped
@@ -16,27 +25,58 @@ services:
       timeout: 3s
       retries: 5
 
+  db:
+    image: postgres:16-alpine
+    container_name: research_agent_db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-research}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-research}
+      POSTGRES_DB: ${POSTGRES_DB:-research}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-research} -d ${POSTGRES_DB:-research}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: research_agent_migrate
+    command: alembic upgrade head
+    environment:
+      <<: *common-env
+    env_file:
+      - path: .env
+        required: false
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
   api:
     build:
       context: .
       dockerfile: Dockerfile
     container_name: research_agent_api
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 30
     ports:
       - "8000:8000"
     environment:
-      - REDIS_URL=redis://redis:6379/0
-      - USE_FAKE_REDIS=false
-      - DATABASE_URL=${DATABASE_URL:-sqlite+aiosqlite:///./research_agent.db}
-      - CHECKPOINT_HMAC_KEY=${CHECKPOINT_HMAC_KEY:-dev-checkpoint-hmac-key-32-chars-min!}
-      - STREAM_TOKEN_SECRET=${STREAM_TOKEN_SECRET:-dev-stream-token-secret-32-chars-min!}
-      - API_KEY_PEPPER=${API_KEY_PEPPER:-dev-api-key-pepper-16chars}
-      - METRICS_TOKEN=${METRICS_TOKEN:-dev-metrics-token}
+      <<: *common-env
     env_file:
-      - .env
+      - path: .env
+        required: false
     depends_on:
       redis:
         condition: service_healthy
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   worker:
@@ -46,30 +86,19 @@ services:
     container_name: research_agent_worker
     command: python -m app.worker
     environment:
-      - REDIS_URL=redis://redis:6379/0
-      - USE_FAKE_REDIS=false
-      - DATABASE_URL=${DATABASE_URL:-sqlite+aiosqlite:///./research_agent.db}
-      - CHECKPOINT_HMAC_KEY=${CHECKPOINT_HMAC_KEY:-dev-checkpoint-hmac-key-32-chars-min!}
+      <<: *common-env
     env_file:
-      - .env
+      - path: .env
+        required: false
     depends_on:
       redis:
         condition: service_healthy
-    restart: unless-stopped
-
-  ui:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: research_agent_ui
-    command: streamlit run ui/app.py --server.port 8501 --server.address 0.0.0.0
-    ports:
-      - "8501:8501"
-    environment:
-      - API_URL=http://api:8000
-    depends_on:
-      - api
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
 
 volumes:
   redis_data:
+  pg_data:

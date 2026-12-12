@@ -68,10 +68,17 @@ uvicorn app.main:app --reload
 python -m app.worker
 ```
 
-Or with Docker Compose (`docker-compose.prod-test.yml` for full Postgres + Redis + API + Worker):
+Or with Docker Compose (`docker-compose.yml` starts Redis, Postgres, migrations, API, and Worker):
 
 ```bash
-docker compose -f docker-compose.prod-test.yml up --build
+docker compose up -d --build
+docker compose run --rm api python -m app.admin create-user --email demo@example.com --issue-key
+```
+
+To run the optional Streamlit UI locally:
+
+```bash
+pip install -r requirements/ui.txt && streamlit run ui/app.py
 ```
 
 For interview prep, 60-second pitch, 5-minute demo script, and Q&A, see [docs/INTERVIEW.md](docs/INTERVIEW.md).

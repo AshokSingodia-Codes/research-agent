@@ -37,7 +37,6 @@ COPY --from=builder /install /usr/local
 COPY . /app
 
 RUN pip uninstall -y setuptools wheel || true \
-    && find / -xdev -depth \( -iname "*setuptools*" -o -iname "*pkg_resources*" -o -iname "*wheel*" \) -exec rm -rf {} + 2>/dev/null || true \
     && chown -R appuser:appgroup /app
 USER appuser
 

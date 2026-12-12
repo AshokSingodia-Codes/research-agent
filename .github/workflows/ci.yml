@@ -88,11 +88,15 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Build Docker Image
         run: docker build -t research-agent:ci .
-      - name: Debug setuptools & Import Smoke Test
+      - name: Container Import Smoke Test
+        run: docker run --rm --entrypoint python research-agent:ci -c "import fastapi, uvicorn, redis, sqlalchemy, alembic, asyncpg; print('Imports OK')"
+      - name: Debug SBOM & setuptools source
         run: |
-          grep -iE "setuptools|wheel" requirements/runtime.lock || echo "No setuptools/wheel in runtime.lock"
-          docker run --rm --entrypoint sh research-agent:ci -c 'find / -xdev -iname "*setuptools*" -not -path "/proc/*" 2>/dev/null || true'
-          docker run --rm --entrypoint python research-agent:ci -c "import fastapi, uvicorn, redis, sqlalchemy, alembic; print('Imports OK')"
+          docker run --rm --entrypoint sh research-agent:ci -c 'find / -xdev \( -iname "*sbom*" -o -iname "*.cdx.json" -o -iname "*.spdx*" -o -iname "*.bom.json" -o -iname "*setuptools*" \) -not -path "/proc/*" 2>/dev/null || true'
+          git ls-files | grep -iE "sbom|cdx|spdx|bom\.json" || echo "No tracked SBOM files"
+          grep -iE "^(setuptools|wheel)" requirements/runtime.lock || echo "not in lock"
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image --format json --severity HIGH,CRITICAL --ignore-unfixed research-agent:ci > trivy.json || true
+          python -c "import json; d=json.load(open('trivy.json')); [print(r.get('Target'), '|', r.get('Class'), '|', r.get('Type'), '|', [(v.get('PkgName'), v.get('InstalledVersion'), v.get('PkgPath')) for v in r.get('Vulnerabilities', [])]) for r in d.get('Results', []) if r.get('Vulnerabilities')]"
       - name: Trivy Container Scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
