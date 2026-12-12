@@ -1,18 +1,24 @@
-import time
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, Response, status
 from fastapi.responses import PlainTextResponse
 
-from app.config import settings
+from app.api.auth import verify_metrics_access
+from app.db.session import db_healthcheck
 from app.persistence.redis_store import redis_store
 
 router = APIRouter(tags=["Monitoring"])
 
 
 @router.get("/health")
-async def health_check() -> dict[str, Any]:
-    """Health status and configuration inspection."""
+async def health_check() -> dict[str, str]:
+    """Minimal liveness probe with zero configuration leakage."""
+    return {"status": "ok"}
+
+
+@router.get("/ready")
+async def readiness_check(response: Response) -> dict[str, Any]:
+    """Readiness probe checking Redis and database connectivity; returns 503 on failure."""
     redis_ok = False
     try:
         redis_store.get_client().ping()
@@ -20,23 +26,26 @@ async def health_check() -> dict[str, Any]:
     except Exception:
         redis_ok = False
 
+    db_ok = db_healthcheck()
+
+    if not (redis_ok and db_ok):
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        return {
+            "status": "not_ready",
+            "redis": "ok" if redis_ok else "unavailable",
+            "db": "ok" if db_ok else "unavailable",
+        }
+
     return {
-        "status": "healthy" if redis_ok else "degraded",
-        "redis_connected": redis_ok,
-        "use_fake_redis": settings.use_fake_redis,
-        "planner_provider": settings.planner_provider,
-        "planner_model": settings.planner_model,
-        "writer_provider": settings.writer_provider,
-        "writer_model": settings.writer_model,
-        "max_subquestions": settings.max_subquestions,
-        "max_total_tokens": settings.max_total_tokens,
-        "timestamp": time.time(),
+        "status": "ready",
+        "redis": "ok",
+        "db": "ok",
     }
 
 
 @router.get("/metrics", response_class=PlainTextResponse)
-async def prometheus_metrics() -> str:
-    """Prometheus-compatible operational metrics exporter."""
+async def prometheus_metrics(_caller: str = Depends(verify_metrics_access)) -> str:
+    """Prometheus-compatible operational metrics exporter (protected)."""
     client = redis_store.get_client()
     running_count = 0
     queue_depth = 0

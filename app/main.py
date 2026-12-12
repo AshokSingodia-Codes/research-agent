@@ -1,14 +1,16 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlparse
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from starlette.staticfiles import StaticFiles
 
 from app.api.metrics import router as metrics_router
 from app.api.routes import router as research_router
 from app.config import settings
+from app.db.session import init_db
 from app.persistence.redis_store import redis_store
 from app.persistence.worker import worker
 
@@ -16,36 +18,41 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 
 def validate_production_security() -> None:
-    """Enforces strict API key and CORS policy requirements when running in production."""
-    if settings.env.lower() == "production":
-        KNOWN_TEST_KEYS = {
-            "test-key-12345",
-            "test",
-            "123456",
-            "12345678",
-            "admin",
-            "secret",
-            "default",
-            "changeme",
-            "password",
-        }
-        if (
-            not settings.api_key
-            or len(settings.api_key) < 16
-            or settings.api_key.startswith("your_")
-            or settings.api_key.lower() in KNOWN_TEST_KEYS
-        ):
-            raise RuntimeError(
-                "CRITICAL: Production deployment requires a secure, non-default API_KEY of at least 16 characters."
-            )
-        if any(origin == "*" for origin in settings.cors_origins):
-            raise RuntimeError("CRITICAL: CORS allow_origins must not contain '*' in production.")
+    """Enforces strict fail-closed security requirements when running in production."""
+    if settings.env.lower() != "production":
+        return
+
+    if settings.use_fake_redis:
+        raise RuntimeError("CRITICAL: USE_FAKE_REDIS must be false in production.")
+
+    if not settings.redis_url:
+        raise RuntimeError("CRITICAL: REDIS_URL must be configured in production.")
+
+    parsed_redis = urlparse(settings.redis_url)
+    redis_host = (parsed_redis.hostname or "").lower()
+    if redis_host in ("", "localhost", "127.0.0.1", "::1"):
+        raise RuntimeError("CRITICAL: REDIS_URL must not point to localhost in production.")
+
+    if not settings.stream_token_secret or len(settings.stream_token_secret) < 32:
+        raise RuntimeError("CRITICAL: STREAM_TOKEN_SECRET must be at least 32 characters in production.")
+
+    if not settings.checkpoint_hmac_key or len(settings.checkpoint_hmac_key) < 32:
+        raise RuntimeError("CRITICAL: CHECKPOINT_HMAC_KEY must be at least 32 characters in production.")
+
+    if not settings.api_key_pepper or len(settings.api_key_pepper) < 16:
+        raise RuntimeError("CRITICAL: API_KEY_PEPPER must be at least 16 characters in production.")
+
+    if any(origin == "*" for origin in settings.cors_origins):
+        raise RuntimeError("CRITICAL: CORS allow_origins must not contain '*' in production.")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Production security validation
+    # Production security validation (fail closed)
     validate_production_security()
+
+    # Initialize database tables
+    init_db()
 
     # Startup: resume any incomplete or crashed workflows
     await worker.resume_interrupted_runs()
@@ -62,6 +69,7 @@ async def lifespan(app: FastAPI):
 
         async def _safe_worker_loop():
             import logging
+
             log = logging.getLogger("app.main")
             log.info("Starting in-process ResearchStreamWorker run_loop...")
             try:
@@ -91,14 +99,60 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS Middleware with environment-driven allowlist and dynamic Vercel regex support
+
+@app.middleware("http")
+async def security_headers_and_body_limit_middleware(request: Request, call_next) -> Response:
+    """Enforces max request body size and attaches defensive HTTP security headers."""
+    max_bytes = settings.max_request_body_bytes
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > max_bytes:
+                return JSONResponse(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    content={"detail": f"Request body exceeds maximum allowed size of {max_bytes} bytes."},
+                )
+        except ValueError:
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={"detail": "Invalid Content-Length header."},
+            )
+
+    if request.method in ("POST", "PUT", "PATCH"):
+        body = await request.body()
+        if len(body) > max_bytes:
+            return JSONResponse(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                content={"detail": f"Request body exceeds maximum allowed size of {max_bytes} bytes."},
+            )
+
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; "
+        "script-src 'self' https://cdn.tailwindcss.com; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+        "font-src 'self' https://fonts.gstatic.com; "
+        "img-src 'self' data:; "
+        "connect-src 'self'; "
+        "frame-ancestors 'none'"
+    )
+    if settings.env.lower() == "production":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    return response
+
+
+# CORS Middleware: strict allowlist in production; localhost regex only in non-production
+_is_prod = settings.env.lower() == "production"
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
-    allow_origin_regex=r"https://.*\.vercel\.app|http://localhost:\d+|http://127\.0\.0\.1:\d+",
+    allow_origin_regex=None if _is_prod else r"http://localhost:\d+|http://127\.0\.0\.1:\d+",
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-API-Key", "Authorization", "Last-Event-ID", "Idempotency-Key"],
 )
 
 # Mount Routers

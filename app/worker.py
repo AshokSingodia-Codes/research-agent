@@ -420,6 +420,10 @@ class ResearchStreamWorker:
                     "degradation_reason": final_state.get("degradation_reason"),
                 },
             )
+            from app.api.auth import record_user_usd_usage
+
+            saved_state = redis_store.get_run_state(run_id) or {}
+            record_user_usd_usage(saved_state.get("owner_id"), float(final_state.get("total_usd_cost", 0.0)))
             # Store traces
             for trace in final_state.get("trace_log", []):
                 if hasattr(trace, "model_dump"):

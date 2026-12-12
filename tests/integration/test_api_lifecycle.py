@@ -91,13 +91,25 @@ async def test_api_auth_and_metrics():
         unauth = await client.post("/research", json={"question": "Test Auth"})
         assert unauth.status_code in (401, 403)
 
-        # Health endpoint should be publicly accessible
+        # Health endpoint should be publicly accessible and minimal
         health_resp = await client.get("/health")
         assert health_resp.status_code == 200
-        assert health_resp.json()["status"] in ("healthy", "degraded")
+        assert health_resp.json() == {"status": "ok"}
 
-        # Metrics endpoint should return Prometheus format text
-        metrics_resp = await client.get("/metrics")
+        # Ready endpoint should check dependencies
+        ready_resp = await client.get("/ready")
+        assert ready_resp.status_code == 200
+        assert ready_resp.json()["status"] == "ready"
+
+        # Metrics endpoint must require auth
+        unauth_metrics = await client.get("/metrics")
+        assert unauth_metrics.status_code == 401
+
+        # Metrics endpoint with bearer token returns Prometheus format text
+        metrics_resp = await client.get(
+            "/metrics",
+            headers={"Authorization": f"Bearer {settings.metrics_token}"},
+        )
         assert metrics_resp.status_code == 200
         assert "research_runs_total" in metrics_resp.text
 
@@ -162,7 +174,7 @@ async def test_fastapi_research_lifecycle_and_trace_endpoints():
         # 1. Health check
         health_resp = await client.get("/health")
         assert health_resp.status_code == 200
-        assert health_resp.json()["status"] in ("healthy", "degraded")
+        assert health_resp.json() == {"status": "ok"}
 
         # 2. POST /research (returns run_id immediately)
         post_resp = await client.post(

@@ -18,10 +18,19 @@ class Settings(BaseSettings):
     openrouter_api_key: str = ""
     grok_api_key: str = ""
     tavily_api_key: str = ""
-    api_key: str = ""  # System API key for endpoint auth (required in production)
+    api_key: str = ""  # Deprecated: retained only for migration/tests; use per-user DB keys
+    api_key_pepper: str = ""  # Required in production for hashing per-user API keys
+    admin_api_key: str = ""  # Optional ops/admin key
+    metrics_token: str = ""  # Optional bearer token for /metrics
     stream_token_secret: str = ""  # Secret for signing short-lived stream tokens
-    env: str = "development"  # "development", "staging", "production"
+    env: str = "production"  # "development", "staging", "production"
     cors_origins: list[str] = ["http://localhost:8000", "http://127.0.0.1:8000"]
+
+    # Database & Quotas
+    database_url: str = "sqlite:///./research_agent.db"
+    daily_run_limit: int = 50
+    daily_usd_cap: float = 10.0
+    max_request_body_bytes: int = 65536
 
     @field_validator("cors_origins", mode="before")
     @classmethod

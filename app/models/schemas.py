@@ -181,7 +181,32 @@ class ResearchRequest(BaseModel):
     @classmethod
     def sanitize_question(cls, v: Any) -> str:
         if isinstance(v, str):
-            v = v.strip()
+            import re
+
+            v = re.sub(r"[\x00-\x1f\x7f]", " ", v).strip()
+            v = re.sub(r"\s+", " ", v)
+        return v
+
+    @field_validator("budget_overrides")
+    @classmethod
+    def validate_budget_overrides(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        if v is None:
+            return None
+        allowed_bounds: dict[str, tuple[float, float]] = {
+            "max_subquestions": (1, 10),
+            "max_searches_per_subquestion": (1, 10),
+            "max_total_tokens": (1000, 200_000),
+            "max_usd_cost": (0.01, 10.0),
+            "wall_clock_timeout_seconds": (10.0, 1800.0),
+        }
+        for k, val in v.items():
+            if k not in allowed_bounds:
+                raise ValueError(f"Unsupported budget_overrides key: '{k}'")
+            if not isinstance(val, (int, float)) or isinstance(val, bool):
+                raise ValueError(f"budget_overrides['{k}'] must be a number.")
+            low, high = allowed_bounds[k]
+            if val < low or val > high:
+                raise ValueError(f"budget_overrides['{k}'] must be between {low} and {high}.")
         return v
 
 

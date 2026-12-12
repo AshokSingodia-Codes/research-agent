@@ -73,10 +73,24 @@ def reset_rate_limiter_and_fake_llm(request, monkeypatch):
     Prevents API tests from hitting 10 req/min limit.
     """
     is_chaos = "chaos" in request.keywords
+    monkeypatch.setattr(settings, "env", "development")
     monkeypatch.setattr(settings, "mock_llm", "true")
     monkeypatch.setattr(settings, "mock_search", "true")
     monkeypatch.setattr(settings, "run_worker_inprocess", True)
     monkeypatch.setattr(settings, "api_key", "test-ci-key-for-unit-tests-only")
+    monkeypatch.setattr(settings, "api_key_pepper", "test-pepper-16chars")
+    monkeypatch.setattr(settings, "stream_token_secret", "test-stream-token-secret-32-chars-minimum!")
+    monkeypatch.setattr(settings, "checkpoint_hmac_key", "test-checkpoint-hmac-key-32-chars!!")
+    monkeypatch.setattr(settings, "metrics_token", "test-metrics-bearer-token")
+    monkeypatch.setattr(settings, "admin_api_key", "test-admin-api-key-12345")
+
+    from app.db.auth_repo import create_user_with_api_key
+    from app.db.session import init_db, reset_db_engine
+
+    reset_db_engine("sqlite:///:memory:")
+    init_db()
+    create_user_with_api_key(user_id="test_user", raw_key="test-ci-key-for-unit-tests-only", label="ci-test")
+    create_user_with_api_key(user_id="other_user", raw_key="other-user-key-for-ownership-tests", label="other-test")
 
     # Isolate fake redis per test (fresh instance, no disk persistence for unit/integration)
     if settings.use_fake_redis:
@@ -86,6 +100,7 @@ def reset_rate_limiter_and_fake_llm(request, monkeypatch):
     try:
         keys = (
             list(client.keys("research:ratelimit:*"))
+            + list(client.keys("research:quota:*"))
             + list(client.keys("budget:*"))
             + list(client.keys("research:worker:*"))
             + list(client.keys("research:cancel:*"))

@@ -8,10 +8,12 @@ function getApiUrl(path) {
     return API_BASE ? `${API_BASE.replace(/\/+$/, '')}${path}` : path;
 }
 
+// API key is kept strictly in-memory for the active page session (never persisted to localStorage)
+// to prevent XSS exfiltration across browser sessions.
 let currentRunId = null;
 let pollTimer = null;
 let eventSource = null;
-let apiKey = localStorage.getItem('multiagent_api_key') || '';
+let apiKey = '';
 
 function promptBackendUrl() {
     const current = localStorage.getItem('multiagent_api_base') || '';
@@ -31,15 +33,9 @@ function promptBackendUrl() {
 }
 
 function promptApiKey() {
-    const current = localStorage.getItem('multiagent_api_key') || '';
-    const entered = prompt("Enter your Multi-Agent Research API Key (from Render API_KEY env var):", current);
+    const entered = prompt("Enter your Research API Key (kept in memory only for this session):", "");
     if (entered !== null) {
         apiKey = entered.trim();
-        if (apiKey) {
-            localStorage.setItem('multiagent_api_key', apiKey);
-        } else {
-            localStorage.removeItem('multiagent_api_key');
-        }
     }
 }
 
@@ -201,7 +197,6 @@ async function startResearch() {
                 const entered = prompt("Access denied (401 Unauthorized). Please enter your valid API key:");
                 if (entered) {
                     apiKey = entered.trim();
-                    localStorage.setItem('multiagent_api_key', apiKey);
                     return startResearch();
                 }
             }

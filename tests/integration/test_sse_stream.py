@@ -19,7 +19,12 @@ async def test_sse_progress_streaming_lifecycle():
         # Create a mock run state in Redis
         run_id = "test_sse_run_001"
         redis_store.save_run_state(
-            run_id=run_id, status="in_progress", current_node="planner", total_tokens=100, total_subquestions=2
+            run_id=run_id,
+            owner_id="test_user",
+            status="in_progress",
+            current_node="planner",
+            total_tokens=100,
+            total_subquestions=2,
         )
 
         queue = register_stream_queue(run_id)
@@ -62,6 +67,7 @@ async def test_sse_progress_streaming_lifecycle():
 async def test_sse_ordering_and_reconnection_playback():
     """Validates SSE event ordering and historical event replay via Last-Event-ID."""
     run_id = f"test_sse_recon_{int(time.time() * 1000)}"
+    redis_store.save_run_state(run_id=run_id, owner_id="test_user", status="completed")
 
     # Publish 3 sequential events to Redis
     event_broker.publish_event(run_id, "node_started", {"node": "planner"})
@@ -87,14 +93,16 @@ async def test_sse_ordering_and_reconnection_playback():
 @pytest.mark.asyncio
 async def test_sse_stream_token_acquisition_and_streaming(monkeypatch):
     """Validates acquiring a run-scoped stream token via POST /stream-token and connecting via ?token=."""
+    from app.db.auth_repo import create_user_with_api_key
+
     test_key = "sec-test-key-32chars-for-test!!"
-    monkeypatch.setattr(settings, "api_key", test_key)
-    monkeypatch.setattr(settings, "stream_token_secret", "secret-stream-token-xyz")
+    create_user_with_api_key(user_id="test_sse_user", raw_key=test_key)
+    monkeypatch.setattr(settings, "stream_token_secret", "secret-stream-token-xyz-32chars-min!")
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         run_id = f"test_token_sse_{int(time.time() * 1000)}"
-        redis_store.save_run_state(run_id=run_id, status="in_progress")
+        redis_store.save_run_state(run_id=run_id, owner_id="test_sse_user", status="in_progress")
 
         # 1. Acquire token with X-API-Key header
         resp = await client.post(

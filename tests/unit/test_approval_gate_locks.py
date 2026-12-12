@@ -52,7 +52,7 @@ async def test_double_approve_starts_exactly_one_resume():
     # Set run in awaiting_approval state
     redis_store.save_run_state(
         run_id,
-        {"run_id": run_id, "status": RunStatus.AWAITING_APPROVAL, "topic": "Consensus"},
+        {"run_id": run_id, "owner_id": "test_user", "status": RunStatus.AWAITING_APPROVAL, "topic": "Consensus"},
     )
 
     async with AsyncClient(transport=transport, base_url="http://test") as client:

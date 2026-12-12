@@ -7,8 +7,11 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 from fastapi.responses import StreamingResponse
 
 from app.api.auth import (
+    check_and_increment_user_quotas,
     check_research_rate_limit,
     create_stream_token,
+    is_admin_user,
+    record_user_usd_usage,
     verify_api_key,
     verify_stream_access,
 )
@@ -33,6 +36,22 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/research", tags=["Research Workflows"])
 
 
+def _get_owned_run_state(run_id: str, caller_id: str) -> dict[str, Any]:
+    """Fetches run state and verifies ownership. Returns 404 for missing or non-owned runs."""
+    state = redis_store.get_run_state(run_id)
+    if not state:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Research run '{run_id}' not found.",
+        )
+    if not is_admin_user(caller_id) and state.get("owner_id") != caller_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Research run '{run_id}' not found.",
+        )
+    return state
+
+
 @router.post("", response_model=ResearchRunResponse, status_code=status.HTTP_202_ACCEPTED)
 async def create_research_run(
     request: ResearchRequest,
@@ -44,10 +63,12 @@ async def create_research_run(
     Jobs are processed asynchronously by stream workers.
     """
     check_research_rate_limit(caller_id)
+    check_and_increment_user_quotas(caller_id)
     run_id = f"run_{uuid.uuid4().hex[:12]}"
 
     initial_state = {
         "run_id": run_id,
+        "owner_id": caller_id,
         "question": request.question,
         "status": RunStatus.QUEUED,
         "start_time": None,
@@ -102,12 +123,7 @@ async def get_research_status(
     caller_id: str = Depends(verify_api_key),
 ) -> ResearchStatusResponse:
     """Retrieves current workflow status, progress metrics, and final report upon completion."""
-    state = redis_store.get_run_state(run_id)
-    if not state:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Research run '{run_id}' not found.",
-        )
+    state = _get_owned_run_state(run_id, caller_id)
 
     # Check for completed report
     final_report = None
@@ -144,7 +160,8 @@ async def get_stream_token(
     caller_id: str = Depends(verify_api_key),
 ) -> dict[str, Any]:
     """Generates a short-lived (60s), run-scoped HMAC token for browser EventSource SSE connections."""
-    token = create_stream_token(run_id=run_id, ttl_seconds=60)
+    _get_owned_run_state(run_id, caller_id)
+    token = create_stream_token(run_id=run_id, owner_id=caller_id, ttl_seconds=60)
     return {
         "run_id": run_id,
         "token": token,
@@ -188,6 +205,7 @@ async def get_research_trace(
     caller_id: str = Depends(verify_api_key),
 ) -> dict[str, Any]:
     """Retrieves full ordered step audit log with token, cost, latency, and tool invocations."""
+    _get_owned_run_state(run_id, caller_id)
     raw_steps = redis_store.get_trace_steps(run_id)
     total_tokens = sum(s.get("total_tokens", 0) for s in raw_steps)
     total_cost = sum(s.get("usd_cost", 0.0) for s in raw_steps)
@@ -209,6 +227,7 @@ async def get_report_markdown(
     caller_id: str = Depends(verify_api_key),
 ) -> Response:
     """Exports synthesized final report in clean GitHub-flavored Markdown."""
+    _get_owned_run_state(run_id, caller_id)
     raw_json = redis_store.get_final_report(run_id)
     if not raw_json:
         raise HTTPException(
@@ -230,6 +249,7 @@ async def get_report_html(
     caller_id: str = Depends(verify_api_key),
 ) -> Response:
     """Exports interactive, styled HTML research report with jump-links to cited references."""
+    _get_owned_run_state(run_id, caller_id)
     raw_json = redis_store.get_final_report(run_id)
     if not raw_json:
         raise HTTPException(
@@ -251,9 +271,7 @@ async def get_run_bundle(
     caller_id: str = Depends(verify_api_key),
 ) -> dict[str, Any]:
     """Exports entire execution bundle: status, run state, final report, and granular step trace."""
-    state = redis_store.get_run_state(run_id)
-    if not state:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Run '{run_id}' not found.")
+    state = _get_owned_run_state(run_id, caller_id)
 
     raw_report = redis_store.get_final_report(run_id)
     final_report = None
@@ -278,9 +296,7 @@ async def delete_research_run(
     caller_id: str = Depends(verify_api_key),
 ) -> dict[str, Any]:
     """Deletes all persistent state, trace logs, and reports associated with a research run."""
-    state = redis_store.get_run_state(run_id)
-    if not state:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Run '{run_id}' not found.")
+    _get_owned_run_state(run_id, caller_id)
 
     redis_store.delete_run(run_id)
     event_broker.publish_event(run_id, "deleted", {"run_id": run_id})
@@ -293,9 +309,7 @@ async def approve_research_run(
     caller_id: str = Depends(verify_api_key),
 ) -> dict[str, str]:
     """Human approval gate: Approves a paused research run and resumes synthesis."""
-    state = redis_store.get_run_state(run_id)
-    if not state:
-        raise HTTPException(status_code=404, detail="Run not found")
+    state = _get_owned_run_state(run_id, caller_id)
 
     curr_status = state.get("status")
     if hasattr(curr_status, "value"):
@@ -335,7 +349,26 @@ async def reject_research_run(
     caller_id: str = Depends(verify_api_key),
 ) -> dict[str, str]:
     """Human approval gate: Rejects synthesis and marks the run cancelled."""
-    redis_store.save_run_state(run_id, {"status": RunStatus.CANCELLED, "message": "Rejected by reviewer"})
+    state = _get_owned_run_state(run_id, caller_id)
+    curr_status = state.get("status")
+    if hasattr(curr_status, "value"):
+        curr_status = curr_status.value
+
+    transitioned = redis_store.transition_run_status(
+        run_id,
+        from_status=RunStatus.AWAITING_APPROVAL,
+        to_status=RunStatus.CANCELLED,
+    )
+    if not transitioned:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot reject run with status '{curr_status}'. Run must be in 'awaiting_approval'.",
+        )
+
+    redis_store.save_run_state(
+        run_id,
+        {"status": RunStatus.CANCELLED, "cancelled": True, "message": "Rejected by reviewer"},
+    )
     event_broker.publish_event(run_id, "cancelled", {"reason": "Rejected by human reviewer"})
     return {"status": "cancelled", "message": f"Run '{run_id}' rejected and cancelled."}
 
@@ -346,9 +379,7 @@ async def cancel_research_run(
     caller_id: str = Depends(verify_api_key),
 ) -> dict[str, str]:
     """Cancels an ongoing research workflow."""
-    state = redis_store.get_run_state(run_id)
-    if not state:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Run '{run_id}' not found.")
+    state = _get_owned_run_state(run_id, caller_id)
 
     curr_status = state.get("status")
     if hasattr(curr_status, "value"):
@@ -504,6 +535,8 @@ async def _finalize_completed_state(run_id: str, final_state: dict[str, Any]) ->
                 "degradation_reason": final_state.get("degradation_reason"),
             },
         )
+        saved_state = redis_store.get_run_state(run_id) or {}
+        record_user_usd_usage(saved_state.get("owner_id"), float(final_state.get("total_usd_cost", 0.0)))
 
         # Store traces
         for trace in final_state.get("trace_log", []):

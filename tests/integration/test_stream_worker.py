@@ -84,7 +84,7 @@ async def test_cancel_of_queued_job():
     adapter.create_group("research:jobs", "research-workers")
 
     run_id = f"test_cancel_queued_{time.time()}"
-    redis_store.save_run_state(run_id, {"run_id": run_id, "status": RunStatus.QUEUED})
+    redis_store.save_run_state(run_id, {"run_id": run_id, "owner_id": "test_user", "status": RunStatus.QUEUED})
 
     # Post cancel before worker pickup
     transport = ASGITransport(app=app)
@@ -125,7 +125,7 @@ async def test_dlq_after_three_deliveries():
     adapter.create_group("research:jobs", "research-workers")
 
     run_id = f"test_poison_dlq_{time.time()}"
-    redis_store.save_run_state(run_id, {"run_id": run_id, "status": RunStatus.QUEUED})
+    redis_store.save_run_state(run_id, {"run_id": run_id, "owner_id": "test_user", "status": RunStatus.QUEUED})
 
     entry_id = adapter.publish_job(
         "research:jobs",
@@ -174,7 +174,7 @@ async def test_in_process_crash_simulation_reclaim_and_resume():
     adapter.create_group("research:jobs", "research-workers")
 
     run_id = f"test_reclaim_resume_{time.time()}"
-    redis_store.save_run_state(run_id, {"run_id": run_id, "status": RunStatus.QUEUED})
+    redis_store.save_run_state(run_id, {"run_id": run_id, "owner_id": "test_user", "status": RunStatus.QUEUED})
 
     adapter.publish_job(
         "research:jobs",
@@ -267,15 +267,16 @@ async def test_approve_after_pause_enqueues_exactly_one_resume_job():
     transport = ASGITransport(app=app)
     headers = {"X-API-Key": settings.api_key}
 
-    # Post with require_approval=True
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
-        post_resp = await client.post(
-            "/research",
-            json={"question": "Human Approval Synthesis Test", "require_approval": True},
-            headers=headers,
-        )
-        assert post_resp.status_code == 202
-        run_id = post_resp.json()["run_id"]
+    # Post with require_approval=True (disable BackgroundWorker so ResearchStreamWorker owns execution)
+    with patch("app.api.routes.worker.start_research_task"):
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            post_resp = await client.post(
+                "/research",
+                json={"question": "Human Approval Synthesis Test", "require_approval": True},
+                headers=headers,
+            )
+            assert post_resp.status_code == 202
+            run_id = post_resp.json()["run_id"]
 
     worker = ResearchStreamWorker(consumer_name="test-worker-approval")
     jobs = adapter.read_job("research:jobs", "research-workers", "test-worker-approval", count=1, block=500)
@@ -330,7 +331,7 @@ async def test_heartbeat_loss_stops_the_run():
     adapter.create_group("research:jobs", "research-workers")
 
     run_id = f"test_hb_loss_{time.time()}"
-    redis_store.save_run_state(run_id, {"run_id": run_id, "status": RunStatus.QUEUED})
+    redis_store.save_run_state(run_id, {"run_id": run_id, "owner_id": "test_user", "status": RunStatus.QUEUED})
 
     adapter.publish_job(
         "research:jobs",
@@ -363,7 +364,7 @@ async def test_sigint_leaves_job_unacked():
     adapter.create_group("research:jobs", "research-workers")
 
     run_id = f"test_sigint_unacked_{time.time()}"
-    redis_store.save_run_state(run_id, {"run_id": run_id, "status": RunStatus.QUEUED})
+    redis_store.save_run_state(run_id, {"run_id": run_id, "owner_id": "test_user", "status": RunStatus.QUEUED})
 
     adapter.publish_job(
         "research:jobs",
@@ -397,7 +398,7 @@ async def test_lock_released_strictly_prior_to_ack_at_awaiting_approval():
     adapter.create_group("research:jobs", "research-workers")
 
     run_id = f"test_lock_order_{time.time()}"
-    redis_store.save_run_state(run_id, {"run_id": run_id, "status": RunStatus.QUEUED})
+    redis_store.save_run_state(run_id, {"run_id": run_id, "owner_id": "test_user", "status": RunStatus.QUEUED})
 
     adapter.publish_job(
         "research:jobs",

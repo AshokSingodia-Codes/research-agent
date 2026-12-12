@@ -251,6 +251,15 @@ class RedisStore:
         key = f"research:state:{run_id}"
         merged = dict(state_data or {})
         merged.update(kwargs)
+        if "owner_id" not in merged:
+            existing_raw = client.get(key)
+            if existing_raw:
+                try:
+                    existing = json.loads(existing_raw)
+                    if isinstance(existing, dict) and "owner_id" in existing:
+                        merged["owner_id"] = existing["owner_id"]
+                except Exception:
+                    pass
         if "run_id" not in merged:
             merged["run_id"] = run_id
         serialized = json.dumps(merged, default=str)
