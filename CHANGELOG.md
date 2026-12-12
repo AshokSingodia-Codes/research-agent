@@ -2,6 +2,12 @@
 
 All notable changes to the `research-agent` platform will be documented in this file.
 
+## [1.1.0] - Production Readiness Hardening
+- **Security**: Replaced single shared `API_KEY` with per-user hashed API keys (`SHA-256` + `API_KEY_PEPPER`) in SQL; enforced run ownership (`404` for non-owned runs) across all routes and stream tokens; added fail-closed production startup validation, fail-closed rate limiters (`503`), per-user daily run & USD quotas, strict CORS, security headers, 413 body limits, and in-memory frontend key handling.
+- **Correctness**: Added runtime lexical NLI claim-support verification in `validate_citations`, unified `CITATION_COVERAGE_THRESHOLD`, added prompt-injection sanitization and `<untrusted_source_content>` delimiters, hardened SSRF/redirect/PDF size & content-type checks, and persisted step traces incrementally.
+- **Architecture & Data**: Consolidated execution onto `ResearchStreamWorker` (`python -m app.worker`), removed duplicated runners and `.fake_redis.json` from production code, added async SQLAlchemy 2 + Alembic migrations (`users`, `api_keys`, `runs`, `reports`, `trace_steps`) with retention cleanup, moved API to `/v1/research` with pagination and `Idempotency-Key`, added DLQ inspect/requeue CLI, and added per-provider LLM circuit breakers.
+- **Build, CI/CD & Observability**: Split `requirements/{runtime,dev,ui}.txt`, pinned Dockerfile base image by digest, added `ruff`/`mypy`/80% coverage/`pip-audit`/Trivy/gitleaks CI + deploy smoke test + Dependabot, added JSON structured logging and `prometheus_client` metrics + Sentry/OTel hooks.
+
 ## [Phase 6 / C4] - Offline Benchmark & Evaluation Harness
 - Created curated dataset of 16 research benchmarks across technical deep dives, adversarial edge cases, and contradiction detection (`app/evals/datasets/core.jsonl`).
 - Implemented quantitative scorers for citation validity, plan-to-report coverage, source domain diversity, budget adherence, and contradiction detection.
